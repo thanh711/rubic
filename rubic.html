@@ -1,0 +1,3089 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Rubik's Cube</title>
+  <style>
+:root {
+  --s: 100px; /* cubie edge; must match S in src/view.js */
+  /* Theme colours. The dark theme is the default; html[data-theme="light"] overrides them below. */
+  --ink: #e9edf5;
+  --muted: #8d97ab;
+  --panel: rgba(20, 24, 34, 0.9); /* HUD panel background (solid enough to read without a blur) */
+  --accent: #9ccbff; /* the same blues as the Sudoku game */
+  --accent-ink: #0b1020; /* text on an accent background */
+  --btn: #2a3247;
+  --btn-hover: #374260;
+  --btn-border: rgba(255, 255, 255, 0.12);
+  --edge: rgba(255, 255, 255, 0.08); /* panel outline */
+  --card: #1b2130; /* dialogs */
+  --card-border: #3a4358;
+  --scrim: rgba(0, 0, 0, 0.45); /* dims the page behind a dialog */
+  --bg-centre: #2a3144;
+  --bg-edge: #141824;
+}
+
+html[data-theme="light"] {
+  --accent: #1f6feb;
+  --accent-ink: #fff;
+  --ink: #141a2b;
+  --muted: #2f3a52;
+  /* Tinted grey-blue, not white, so the HUD, buttons and dialogs stand apart from the stickers and each other */
+  --panel: rgba(222, 229, 241, 0.94);
+  --btn: #dce3ef;
+  --btn-hover: #cdd7e8;
+  --btn-border: rgba(40, 50, 70, 0.22);
+  --edge: rgba(0, 0, 0, 0.08);
+  --card: #e8edf6;
+  --card-border: #a9b4c9;
+  --scrim: rgba(0, 0, 0, 0.45);
+  /* Light grey-blue, not white: the white stickers must stand out from the background. */
+  --bg-centre: #c4cde0;
+  --bg-edge: #8e9ab3;
+}
+
+* { box-sizing: border-box; }
+
+[hidden] { display: none !important; }
+
+html, body {
+  margin: 0;
+  height: 100%;
+  overflow: hidden;
+  color: var(--ink);
+  font: 15px/1.4 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  background: radial-gradient(ellipse at 50% 35%, var(--bg-centre) 0%, var(--bg-edge) 70%);
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-tap-highlight-color: transparent; /* no grey flash on tapped buttons */
+  -webkit-touch-callout: none;
+}
+
+/* ---- Confirm prompt ---------------------------------------------------- */
+
+/* Full-screen cover for prompts and the pause screen. The cube and buttons behind it are made inert from JS. */
+
+.overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 50;
+  display: grid;
+  place-items: center;
+  padding: 16px;
+  background: var(--scrim);
+}
+
+/* Pause and confirm dialogs: the same layout as the Sudoku game's (centred title, full-width buttons). */
+.confirm-box {
+  width: min(88vw, 340px);
+  box-sizing: border-box;
+  padding: 22px 18px 18px;
+  text-align: center;
+  border: 1px solid var(--card-border);
+  border-radius: 14px;
+  background: var(--card);
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.4);
+}
+
+.confirm-box h2 { margin: 0 0 6px; font-size: 1.3rem; }
+
+.confirm-actions { display: flex; gap: 8px; margin-top: 16px; }
+.confirm-actions button { flex: 1 1 0; min-height: 44px; border-radius: 10px; font-size: 1rem; font-weight: 600; }
+.confirm-actions .primary { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); font-weight: 700; }
+.confirm-actions .primary:hover:not(:disabled) { background: var(--accent); filter: brightness(0.95); }
+
+/* Settings popup. Same layout as the Sudoku game's: a header with a close button, then one divided row per
+   setting, the name on the left and the control on the right (sliders get the full width below their name). */
+.settings-box {
+  width: min(88vw, 340px);
+  box-sizing: border-box;
+  padding: 10px 16px 6px;
+  max-height: calc(100vh - 32px); /* on a short screen (a phone held sideways) the popup scrolls instead of being cut off */
+  max-height: calc(100dvh - 32px);
+  overflow-y: auto;
+  border: 1px solid var(--card-border);
+  border-radius: 14px;
+  background: var(--card);
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.4);
+}
+.settings-head { display: flex; align-items: center; justify-content: space-between; padding: 4px 0 12px; }
+.settings-head h2 { margin: 0; font-size: 1.15rem; }
+.settings-head button {
+  width: 36px; height: 36px; min-height: 36px; padding: 0; border-radius: 8px;
+  display: flex; align-items: center; justify-content: center;
+}
+.settings-head svg {
+  width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width: 2;
+  stroke-linecap: round; stroke-linejoin: round;
+}
+.setting {
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 12px;
+  margin: 0; padding: 12px 0; border: 0; border-top: 1px solid var(--btn-border);
+}
+.setting-name { font-weight: 600; font-size: 1rem; color: var(--ink); }
+.setting-name output { margin-left: 4px; font-variant-numeric: tabular-nums; }
+.setting-range { flex-direction: column; align-items: stretch; gap: 8px; }
+.setting-hint { font-size: 0.8rem; opacity: 0.6; }
+.setting-range input[type="range"] { width: 100%; margin: 0; accent-color: var(--accent); }
+.setting button { min-height: 40px; padding: 0 14px; border-radius: 10px; }
+
+/* Segmented control: one joined row of choices, the chosen one lit up. The radios are hidden but still
+   focusable, so keyboard and screen-reader users get the same choice. */
+.segmented { display: flex; flex: none; min-width: 192px; max-width: 100%; border: 1px solid var(--btn-border); border-radius: 10px; overflow: hidden; }
+.segmented label { position: relative; flex: 1 1 0; min-width: min-content; cursor: pointer; }
+.segmented label + label { border-left: 1px solid var(--btn-border); }
+.segmented input { position: absolute; opacity: 0; pointer-events: none; }
+.segmented span {
+  display: flex; align-items: center; justify-content: center;
+  min-height: 40px; padding: 0 10px;
+  background: var(--btn);
+  font-size: 14px; white-space: nowrap; /* a long choice widens the control instead of spilling out of it */
+}
+.segmented label:hover span { background: var(--btn-hover); }
+.segmented input:checked + span { background: var(--accent); color: var(--accent-ink); font-weight: 700; }
+.segmented input:focus-visible + span { outline: 2px solid var(--accent); outline-offset: -2px; }
+
+/* ---- 3D scene ---------------------------------------------------------- */
+
+#viewport {
+  position: fixed;
+  inset: 0;
+  perspective: 1500px;
+  touch-action: none; /* we handle drags ourselves, also for touch */
+  cursor: move; /* background: drag to orbit */
+}
+
+#viewport.over-sticker { cursor: grab; } /* set from JS: DOM :hover can't be trusted in 3D */
+
+body.dragging, body.dragging * { cursor: grabbing !important; }
+
+/* Every element between #viewport and the faces must keep the 3D context. */
+#world, #cube, .cubie {
+  transform-style: preserve-3d;
+}
+
+#world {
+  position: absolute;
+  inset: 0;
+}
+
+#cube {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 0;
+  height: 0;
+}
+
+.cubie {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 0;
+  height: 0;
+  /* No will-change here: 26 always-composited cubies (each with 6 faces) can exhaust GPU
+     memory on phones after a few reloads, and the browser then drops the 3D and flattens
+     the cube. The browser still composites the transforms when they actually change. */
+}
+
+/* Each face is a square centred on the cubie origin, pushed out by half an edge. */
+.face {
+  position: absolute;
+  left: calc(var(--s) / -2);
+  top: calc(var(--s) / -2);
+  width: var(--s);
+  height: var(--s);
+  background: #101216;
+  backface-visibility: hidden;
+  pointer-events: none; /* picking is done in JS (see CubeView.pickSticker) */
+}
+
+.face i {
+  position: absolute;
+  inset: 7px;
+  border-radius: 14px;
+  background:
+    linear-gradient(135deg, rgba(255, 255, 255, 0.28), rgba(255, 255, 255, 0) 45%, rgba(0, 0, 0, 0.18)),
+    var(--c);
+  transition: filter 0.12s;
+}
+
+.face.hover i { filter: brightness(1.18); }
+
+/* ---- Cube materials (chosen in Settings; plastic is the default above) ---- */
+/* Each material restyles the body (.face) and the sticker (.face i). Gradients only, no filters,
+   so switching material costs nothing at play time. */
+
+/* Clear glass: a see-through body with a thin edge, and stickers that glow through it. */
+#viewport[data-material="glass"] .face {
+  background: linear-gradient(135deg, rgba(255, 255, 255, 0.28), rgba(255, 255, 255, 0.05) 55%);
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.35);
+}
+#viewport[data-material="glass"] .face i {
+  opacity: 0.8;
+  background:
+    linear-gradient(135deg, rgba(255, 255, 255, 0.6), rgba(255, 255, 255, 0) 40%),
+    var(--c);
+}
+
+/* Metal: brushed grey body, stickers with a hard specular band. */
+#viewport[data-material="metal"] .face {
+  background: linear-gradient(135deg, #9aa1ac, #4d535d 50%, #2a2e35);
+}
+#viewport[data-material="metal"] .face i {
+  background:
+    linear-gradient(115deg, rgba(255, 255, 255, 0.8) 0%, rgba(255, 255, 255, 0) 30%,
+      rgba(0, 0, 0, 0.35) 60%, rgba(255, 255, 255, 0.3) 100%),
+    var(--c);
+  box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.35);
+}
+
+/* ---- HUD --------------------------------------------------------------- */
+
+.hud {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px 24px;
+  align-items: center;
+  justify-content: space-between;
+  padding: 14px 20px;
+  pointer-events: none; /* let drags through; re-enabled on the controls below */
+}
+
+.stats, .actions {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 8px 14px;
+  background: var(--panel); /* no backdrop-filter: blurring the moving cube behind it is costly on phones */
+  border: 1px solid var(--edge);
+  border-radius: 12px;
+  pointer-events: auto;
+}
+
+.stats { gap: 22px; }
+
+/* The button panel is a 4-column grid: two rows of four, with columns that line up. */
+.actions {
+  display: grid;
+  grid-template-columns: repeat(8, 48px);
+  gap: 6px;
+  align-items: stretch;
+}
+/* The same icon buttons as the Sudoku game: equal size, one icon each (the name is the tooltip and the aria-label). */
+.actions button {
+  width: 100%; height: 44px; min-height: 44px; padding: 0; border-radius: 10px;
+  display: flex; align-items: center; justify-content: center;
+}
+.actions svg {
+  width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width: 2;
+  stroke-linecap: round; stroke-linejoin: round; flex: none;
+}
+.actions svg .fill { fill: currentColor; stroke: none; }
+
+.stat { display: flex; flex-direction: column; min-width: 72px; }
+.label { font-size: 11px; letter-spacing: 0.08em; text-transform: uppercase; color: var(--muted); }
+.value { font-size: 22px; font-variant-numeric: tabular-nums; font-weight: 600; }
+
+button {
+  font: inherit;
+  color: var(--ink);
+  background: var(--btn);
+  border: 1px solid var(--btn-border);
+  border-radius: 8px;
+  padding: 7px 14px;
+  cursor: pointer;
+}
+button:hover:not(:disabled) { background: var(--btn-hover); }
+button:active:not(:disabled) { transform: translateY(1px); }
+button:disabled { opacity: 0.45; cursor: default; }
+/* The HUD buttons are off only while the cube is turning, which is often and brief: dimming them would flicker. */
+.actions button:disabled { opacity: 1; }
+
+
+.hint {
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: 14px;
+  text-align: center;
+  color: var(--muted);
+  font-size: 13px;
+  pointer-events: none;
+}
+
+#banner {
+  position: fixed;
+  left: 50%;
+  bottom: 56px;
+  transform: translateX(-50%);
+  display: flex;
+  gap: 12px;
+  align-items: baseline;
+  padding: 12px 22px;
+  background: rgba(30, 140, 80, 0.92);
+  color: #fff;
+  border-radius: 12px;
+  font-size: 17px;
+  box-shadow: 0 8px 30px rgba(0, 0, 0, 0.4);
+  animation: pop 0.35s ease-out;
+  cursor: pointer;
+}
+
+/* Resolved by the solver: not the green of a win */
+#banner.assisted { background: rgba(70, 90, 140, 0.94); }
+
+@keyframes pop {
+  from { transform: translateX(-50%) scale(0.85); opacity: 0; }
+  to { transform: translateX(-50%) scale(1); opacity: 1; }
+}
+
+/* ---- touch screens ----------------------------------------------------- */
+
+.hint-touch { display: none; }
+
+/* Shown above the hint while the player turns a solved cube by hand: no timer, no "Solved!" in that mode. */
+#freeplay { margin-bottom: 4px; color: var(--ink); font-weight: 600; }
+
+/* Keep each phrase of a hint on one line; the line may only break between phrases. */
+.nowrap { white-space: nowrap; }
+
+/* Bigger targets and the touch version of the hint. */
+@media (pointer: coarse) {
+  button { min-height: 40px; }
+  .hint-mouse { display: none; }
+  .hint-touch { display: inline; }
+}
+
+/* Phones: the HUD stacks into rows that fit the width, and the buttons share it. */
+@media (max-width: 640px) {
+  .hud {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 8px;
+    padding: calc(10px + env(safe-area-inset-top)) 10px 0;
+  }
+  .stats { justify-content: space-around; gap: 0; padding: 6px 10px; }
+  .stat { min-width: 0; align-items: center; }
+  .value { font-size: 18px; }
+  .actions { grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; padding: 8px; }
+  .hint {
+    bottom: calc(10px + env(safe-area-inset-bottom));
+    padding: 0 12px;
+    font-size: 12px;
+  }
+  #banner {
+    bottom: calc(44px + env(safe-area-inset-bottom));
+    max-width: calc(100vw - 24px);
+    text-align: center;
+  }
+  #banner > * { white-space: nowrap; }
+  #banner { flex-wrap: wrap; justify-content: center; row-gap: 2px; }
+}
+
+/* Phone held sideways: a full-width panel of buttons would cover the cube, which has barely any height.
+   The HUD becomes a narrow column on the left instead (stats on top, buttons in two columns). */
+@media (orientation: landscape) and (max-height: 520px) {
+  .hud {
+    right: auto;
+    width: 232px;
+    flex-direction: column;
+    align-items: stretch;
+    gap: 6px;
+    padding: calc(8px + env(safe-area-inset-top)) 8px 0 calc(8px + env(safe-area-inset-left));
+  }
+  .stats { justify-content: space-around; gap: 0; padding: 4px 10px; }
+  .stat { min-width: 0; align-items: center; }
+  .value { font-size: 18px; }
+  .actions { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 5px; padding: 6px; }
+  .actions button { height: 38px; min-height: 38px; }
+  .hint { left: 232px; }
+  #viewport { left: 232px; } /* the cube is centred in the space beside the HUD */
+}
+  </style>
+  <script>
+    // Set the theme before the page paints: the saved choice, otherwise the system setting
+    (function () {
+      let t = null;
+      try { t = JSON.parse(localStorage.getItem('rubic-settings'))?.theme; } catch (e) { /* storage blocked */ }
+      if (t !== 'light' && t !== 'dark') t = matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+      document.documentElement.dataset.theme = t;
+    })();
+  </script>
+</head>
+<body>
+  <!-- 3D scene: #viewport has the perspective, #world the camera, #cube holds the cubies. -->
+  <div id="viewport">
+    <div id="world"><div id="cube"></div></div>
+  </div>
+
+  <header class="hud">
+    <div class="stats">
+      <div class="stat"><span class="label">Moves</span><span id="moves" class="value">0</span></div>
+      <div class="stat"><span class="label">Time</span><span id="time" class="value">0:00.00</span></div>
+    </div>
+    <div class="actions">
+      <button id="new-game" type="button" aria-label="New Game" title="New Game"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/></svg></button>
+      <button id="scramble" type="button" aria-label="Scramble" title="Scramble"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M16 3h5v5M4 20 21 3M21 16v5h-5M15 15l6 6M4 4l5 5"/></svg></button>
+      <button id="undo" type="button" aria-label="Undo" title="Undo"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 14 4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/></svg></button>
+      <button id="redo" type="button" aria-label="Redo" title="Redo"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15 14 5-5-5-5"/><path d="M20 9H9.5a5.5 5.5 0 0 0 0 11H13"/></svg></button>
+      <button id="pause" type="button" aria-label="Pause" title="Pause"><svg viewBox="0 0 24 24" aria-hidden="true"><rect class="fill" x="6" y="5" width="4" height="14" rx="1"/><rect class="fill" x="14" y="5" width="4" height="14" rx="1"/></svg></button>
+      <button id="resolve" type="button" aria-label="Resolve" title="Resolve"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg></button>
+      <button id="view-reset" type="button" aria-label="Reset View" title="Reset View"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M3 7V5a2 2 0 0 1 2-2h2M17 3h2a2 2 0 0 1 2 2v2M21 17v2a2 2 0 0 1-2 2h-2M7 21H5a2 2 0 0 1-2-2v-2"/></svg></button>
+      <button id="settings-btn" type="button" aria-haspopup="dialog" aria-label="Settings" title="Settings"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg></button>
+    </div>
+  </header>
+
+  <footer class="hint">
+    <div id="freeplay" hidden>Free play: no timer. Press the shuffle button for a timed game.</div>
+    <span class="hint-mouse">Drag a sticker to turn its layer &middot; drag the background to rotate the view &middot; scroll to zoom</span>
+    <span class="hint-touch"><span class="nowrap">Drag a sticker to turn a layer</span> &middot; <span class="nowrap">drag background to rotate</span> &middot; <span class="nowrap">pinch to zoom</span></span>
+  </footer>
+
+  <div id="banner" hidden>
+    <strong id="banner-title">Solved!</strong>
+    <span id="banner-text"></span>
+  </div>
+
+  <!-- Shown while the game is paused. The clock is stopped and the cube is locked. -->
+  <div id="paused" class="overlay" hidden>
+    <div class="confirm-box" role="alertdialog" aria-modal="true" aria-labelledby="paused-title">
+      <h2 id="paused-title">Paused</h2>
+      <div class="confirm-actions">
+        <button id="resume" type="button" class="primary">Resume</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Settings: theme, sound volume, animation speed, cube material, how Resolve solves, and erasing the saved data. -->
+  <div id="settings" class="overlay" hidden>
+    <div class="settings-box" role="dialog" aria-modal="true" aria-labelledby="settings-title">
+      <div class="settings-head">
+        <h2 id="settings-title">Settings</h2>
+        <button id="settings-close" type="button" aria-label="Close settings" title="Close">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>
+        </button>
+      </div>
+      <div class="setting" role="radiogroup" aria-labelledby="lbl-theme">
+        <span class="setting-name" id="lbl-theme">Theme</span>
+        <div class="segmented">
+          <label><input type="radio" name="theme" value="auto"><span>Auto</span></label>
+          <label><input type="radio" name="theme" value="light"><span>Light</span></label>
+          <label><input type="radio" name="theme" value="dark"><span>Dark</span></label>
+        </div>
+      </div>
+      <label class="setting setting-range">
+        <span class="setting-name">Volume <output id="volume-value">100%</output></span>
+        <input id="volume" type="range" min="0" max="200" step="50">
+        <span class="setting-hint" id="sound-state"></span>
+      </label>
+      <label class="setting setting-range">
+        <span class="setting-name">Speed <output id="speed-value">100%</output></span>
+        <input id="speed" type="range" min="50" max="250" step="50">
+      </label>
+      <div class="setting" role="radiogroup" aria-labelledby="lbl-material">
+        <span class="setting-name" id="lbl-material">Cube material</span>
+        <div class="segmented">
+          <label><input type="radio" name="material" value="plastic"><span>Plastic</span></label>
+          <label><input type="radio" name="material" value="glass"><span>Glass</span></label>
+          <label><input type="radio" name="material" value="metal"><span>Metal</span></label>
+        </div>
+      </div>
+      <div class="setting" role="radiogroup" aria-labelledby="lbl-method">
+        <span class="setting-name" id="lbl-method">Solver</span>
+        <div class="segmented">
+          <label title="Kociemba's two-phase algorithm: about 20 moves"><input type="radio" name="method" value="kociemba"><span>Kociemba</span></label>
+          <label title="Solves the cube one layer at a time, the way people learn: about 190 moves"><input type="radio" name="method" value="beginner"><span>3 Layers</span></label>
+        </div>
+      </div>
+      <div class="setting">
+        <span class="setting-name">Settings</span>
+        <button id="reset-data" type="button">Reset to defaults</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Asks before a Scramble, New Game or Resolve would throw away a game in progress. -->
+  <div id="confirm" class="overlay" hidden>
+    <div class="confirm-box" role="alertdialog" aria-modal="true" aria-labelledby="confirm-text">
+      <h2 id="confirm-text"></h2>
+      <div class="confirm-actions">
+        <button id="confirm-no" type="button">No</button>
+        <button id="confirm-yes" type="button" class="primary">Yes</button>
+      </div>
+    </div>
+  </div>
+
+  <script type="module">
+// ---- src/cube.js ----
+// Rubik's Cube model: pure logic, no DOM, no rendering.
+//
+// Coordinates are right-handed: +x right, +y up, +z toward the viewer.
+// A cubie sits at a grid position in {-1,0,1}^3. Instead of tracking position
+// and orientation separately, each cubie stores one 3x3 rotation matrix `m`
+// (row-major) and its fixed `home` position, so  position = m · home.
+// Turning a layer premultiplies `m` of every cubie in that layer.
+//
+// Stickers are identified by the face they start on: 'U','R','F','D','L','B'.
+
+const FACE_ORDER = ['U', 'R', 'F', 'D', 'L', 'B'];
+
+// normal: outward direction. right/up: screen directions when the face is
+// viewed from outside with the standard net orientation (U has F at its
+// bottom, D has F at its top).
+const FACES = {
+  U: { normal: [0, 1, 0], right: [1, 0, 0], up: [0, 0, -1] },
+  D: { normal: [0, -1, 0], right: [1, 0, 0], up: [0, 0, 1] },
+  F: { normal: [0, 0, 1], right: [1, 0, 0], up: [0, 1, 0] },
+  B: { normal: [0, 0, -1], right: [-1, 0, 0], up: [0, 1, 0] },
+  R: { normal: [1, 0, 0], right: [0, 0, -1], up: [0, 1, 0] },
+  L: { normal: [-1, 0, 0], right: [0, 0, 1], up: [0, 1, 0] },
+};
+
+const AXES = ['x', 'y', 'z'];
+const AXIS_INDEX = { x: 0, y: 1, z: 2 };
+
+const IDENTITY = Object.freeze([1, 0, 0, 0, 1, 0, 0, 0, 1]);
+
+// +90° (right-hand rule) about each axis.
+//   x: (x,y,z) -> (x,-z, y)   y: (x,y,z) -> ( z, y,-x)   z: (x,y,z) -> (-y, x, z)
+const QUARTER = {
+  x: [1, 0, 0, 0, 0, -1, 0, 1, 0],
+  y: [0, 0, 1, 0, 1, 0, -1, 0, 0],
+  z: [0, -1, 0, 1, 0, 0, 0, 0, 1],
+};
+
+const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+
+const cross = (a, b) => [
+  a[1] * b[2] - a[2] * b[1] + 0,
+  a[2] * b[0] - a[0] * b[2] + 0,
+  a[0] * b[1] - a[1] * b[0] + 0,
+];
+
+// "+ 0" turns -0 into 0 so results compare cleanly with deepEqual.
+function mulVec(m, v) {
+  return [
+    m[0] * v[0] + m[1] * v[1] + m[2] * v[2] + 0,
+    m[3] * v[0] + m[4] * v[1] + m[5] * v[2] + 0,
+    m[6] * v[0] + m[7] * v[1] + m[8] * v[2] + 0,
+  ];
+}
+
+function mulMat(a, b) {
+  const r = new Array(9);
+  for (let i = 0; i < 3; i++) {
+    for (let j = 0; j < 3; j++) {
+      r[i * 3 + j] = a[i * 3] * b[j] + a[i * 3 + 1] * b[3 + j] + a[i * 3 + 2] * b[6 + j] + 0;
+    }
+  }
+  return r;
+}
+
+/** Rotation by `turns` quarter turns (any integer, negative = reverse) about +axis. */
+function rotationMatrix(axis, turns) {
+  const n = ((turns % 4) + 4) % 4;
+  let m = [...IDENTITY];
+  for (let i = 0; i < n; i++) m = mulMat(QUARTER[axis], m);
+  return m;
+}
+
+// --- Move notation ---------------------------------------------------------
+// Each letter turns one or more layers. `turns` is quarter turns about +axis
+// for the plain (clockwise-looking-at-that-face) version of the move.
+const LETTER_MOVES = {
+  R: { axis: 'x', layers: [1], turns: -1 },
+  L: { axis: 'x', layers: [-1], turns: 1 },
+  U: { axis: 'y', layers: [1], turns: -1 },
+  D: { axis: 'y', layers: [-1], turns: 1 },
+  F: { axis: 'z', layers: [1], turns: -1 },
+  B: { axis: 'z', layers: [-1], turns: 1 },
+  M: { axis: 'x', layers: [0], turns: 1 }, // follows L
+  E: { axis: 'y', layers: [0], turns: 1 }, // follows D
+  S: { axis: 'z', layers: [0], turns: -1 }, // follows F
+  x: { axis: 'x', layers: [-1, 0, 1], turns: -1 }, // whole cube, follows R
+  y: { axis: 'y', layers: [-1, 0, 1], turns: -1 }, // whole cube, follows U
+  z: { axis: 'z', layers: [-1, 0, 1], turns: -1 }, // whole cube, follows F
+};
+
+/** "R", "R'", "R2" -> [{ axis, index, turns }, ...] (one entry per layer). */
+function parseMove(token) {
+  const match = /^([UDLRFBMESxyz])(2|')?$/.exec(token);
+  if (!match) throw new Error(`Invalid move: "${token}"`);
+  const def = LETTER_MOVES[match[1]];
+  const factor = match[2] === '2' ? 2 : match[2] === "'" ? -1 : 1;
+  return def.layers.map((index) => ({ axis: def.axis, index, turns: def.turns * factor }));
+}
+
+function invertMove(token) {
+  parseMove(token); // validates
+  if (token.endsWith('2')) return token;
+  return token.endsWith("'") ? token.slice(0, -1) : `${token}'`;
+}
+
+/**
+ * Inverse of parseMove for a single layer: the notation for turning
+ * (axis, index) by `turns` quarter turns about +axis. Returns null for the
+ * identity turn.
+ */
+function layerTurnToMove(axis, index, turns) {
+  const t = ((turns % 4) + 4) % 4;
+  if (t === 0) return null;
+  for (const [letter, def] of Object.entries(LETTER_MOVES)) {
+    if (def.axis !== axis || def.layers.length !== 1 || def.layers[0] !== index) continue;
+    if (t === 2) return `${letter}2`;
+    const plain = ((def.turns % 4) + 4) % 4;
+    return t === plain ? letter : `${letter}'`;
+  }
+  return null;
+}
+
+// --- Cube ------------------------------------------------------------------
+
+function createCubies() {
+  const cubies = [];
+  let id = 0;
+  for (let x = -1; x <= 1; x++) {
+    for (let y = -1; y <= 1; y++) {
+      for (let z = -1; z <= 1; z++) {
+        if (x === 0 && y === 0 && z === 0) continue; // hidden core
+        const home = [x, y, z];
+        const stickers = [];
+        for (const face of FACE_ORDER) {
+          if (dot(home, FACES[face].normal) === 1) {
+            stickers.push({ normal: [...FACES[face].normal], color: face });
+          }
+        }
+        cubies.push({ id: id++, home, m: [...IDENTITY], stickers });
+      }
+    }
+  }
+  return cubies;
+}
+
+class Cube {
+  constructor() {
+    this.cubies = createCubies();
+  }
+
+  reset() {
+    this.cubies = createCubies();
+  }
+
+  clone() {
+    const copy = new Cube();
+    copy.cubies = this.cubies.map((c) => ({ ...c, m: [...c.m] }));
+    return copy;
+  }
+
+  /** Current grid position of a cubie. */
+  position(cubie) {
+    return mulVec(cubie.m, cubie.home);
+  }
+
+  /** Turn every cubie whose coordinate on `axis` equals `index`. */
+  rotateLayer(axis, index, turns) {
+    const ai = AXIS_INDEX[axis];
+    const r = rotationMatrix(axis, turns);
+    for (const c of this.cubies) {
+      if (this.position(c)[ai] === index) c.m = mulMat(r, c.m);
+    }
+  }
+
+  /** Apply one move in standard notation, e.g. "R", "U'", "F2", "M". */
+  move(token) {
+    for (const { axis, index, turns } of parseMove(token)) {
+      this.rotateLayer(axis, index, turns);
+    }
+  }
+
+  /** Apply a space-separated sequence, e.g. "R U R' U'". */
+  algorithm(text) {
+    for (const token of text.trim().split(/\s+/).filter(Boolean)) this.move(token);
+  }
+
+  /** 3x3 array (rows top->bottom, columns left->right) of sticker colors on a face. */
+  faceColors(face) {
+    const { normal, right, up } = FACES[face];
+    const grid = [
+      [null, null, null],
+      [null, null, null],
+      [null, null, null],
+    ];
+    for (const c of this.cubies) {
+      const p = this.position(c);
+      if (dot(p, normal) !== 1) continue;
+      const sticker = c.stickers.find((s) => dot(mulVec(c.m, s.normal), normal) === 1);
+      grid[1 - dot(p, up)][1 + dot(p, right)] = sticker.color;
+    }
+    return grid;
+  }
+
+  /** 54 letters in U R F D L B order, each face read row by row. */
+  stateString() {
+    return FACE_ORDER.map((f) => this.faceColors(f).flat().join('')).join('');
+  }
+
+  /**
+   * stateString() with the colors renamed after the centres, so each centre carries the letter of the
+   * face it sits on. Middle-layer and whole-cube turns move the centres, but the solvers only turn
+   * faces and expect home centres; renamed this way they solve it to "each face one colour", which is
+   * what isSolved() checks.
+   */
+  solverState() {
+    const state = this.stateString();
+    const name = {};
+    FACE_ORDER.forEach((face, i) => { name[state[9 * i + 4]] = face; });
+    return [...state].map((c) => name[c]).join('');
+  }
+
+  /** Solved = every face is one color (orientation of the whole cube doesn't matter). */
+  isSolved() {
+    return FACE_ORDER.every((f) => {
+      const colors = this.faceColors(f).flat();
+      return colors.every((c) => c === colors[0]);
+    });
+  }
+}
+
+// ---- src/drag.js ----
+// Maps a mouse drag on a sticker to the layer turn it means.
+// Pure math, independent of the renderer and camera: the view only has to work
+// out which sticker was grabbed (cubie grid position + outward face normal) and
+// which of the four in-face directions the drag is closest to on screen.
+
+
+const isUnitAxis = (v) => v.filter((c) => c !== 0).length === 1 && Math.abs(v[0] + v[1] + v[2]) === 1;
+
+/**
+ * @param {number[]} pos     grid position of the grabbed cubie, each in {-1,0,1}
+ * @param {number[]} normal  outward unit axis vector of the grabbed sticker
+ * @param {number[]} tangent unit axis vector, perpendicular to `normal`, giving
+ *                           the direction the sticker should travel
+ * @returns {{axis: 'x'|'y'|'z', index: number, turns: number}} a layer turn
+ *   where `turns` (+1 or -1) is quarter turns about +axis, as taken by
+ *   Cube.rotateLayer. Turning that layer moves the grabbed sticker along `tangent`.
+ */
+function turnFromDrag(pos, normal, tangent) {
+  if (!isUnitAxis(normal) || !isUnitAxis(tangent) || dot(normal, tangent) !== 0) {
+    throw new Error('normal and tangent must be perpendicular unit axis vectors');
+  }
+  // Rotating +90° about a = n × t carries a point on face n in direction a × n = t.
+  const a = cross(normal, tangent);
+  const ai = a.findIndex((c) => c !== 0);
+  return { axis: AXES[ai], index: pos[ai], turns: a[ai] };
+}
+
+/**
+ * Pick the in-face direction a screen-space drag points along.
+ * @param {number[][]} tangents  the four candidate world-space unit tangents
+ * @param {number[][]} screenDirs their projections to screen space (same order)
+ * @param {number[]} drag        screen-space drag vector [dx, dy]
+ * @returns {number[]} the tangent whose projection best matches the drag
+ */
+function pickTangent(tangents, screenDirs, drag) {
+  let best = 0;
+  let bestScore = -Infinity;
+  screenDirs.forEach((s, i) => {
+    const score = s[0] * drag[0] + s[1] * drag[1];
+    if (score > bestScore) {
+      bestScore = score;
+      best = i;
+    }
+  });
+  return tangents[best];
+}
+
+// ---- src/solver/kociemba.js ----
+/*
+ * Two-phase (Kociemba) solver. Adapted from cubejs 1.3.2 (lib/cube.js and
+ * lib/solve.js) by akheron/ldez, MIT. Converted to a browser ES module:
+ * the CommonJS wrapper, async and worker code are removed, and all vendored
+ * code lives inside one IIFE. Coordinates, move tables and pruning tables use
+ * the same encodings as cubejs.
+ *
+ * Original copyright notice and licence:
+ *
+ * Copyright (c) 2013-2017 Petri Lehtinen <petri@digip.org>
+ * Copyright (c) 2018 Ludovic Fernandez
+ *
+ * Permission is hereby granted, free of charge, to any person obtaining a copy
+ * of this software and associated documentation files (the "Software"), to deal
+ * in the Software without restriction, including without limitation the rights
+ * to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+ * copies of the Software, and to permit persons to whom the Software is
+ * furnished to do so, subject to the following conditions:
+ *
+ * The above copyright notice and this permission notice shall be included in
+ * all copies or substantial portions of the Software.
+ *
+ * THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+ * IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+ * FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+ * AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+ * LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+ * OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
+ * THE SOFTWARE.
+ */
+
+const kociemba = (() => {
+  // Moves are numbered face * 3 + power, faces U R F D L B,
+  // power 0 = clockwise, 1 = half turn, 2 = counter-clockwise.
+  const FACE = 'URFDLB';
+  const SUFFIX = ['', '2', "'"];
+  const ALL1 = Array.from({ length: 18 }, (_, i) => i);
+  const ALL2 = [0, 1, 2, 4, 7, 9, 10, 11, 13, 16];
+  const NEXT1 = [];
+  const NEXT2 = [];
+  for (let last = 0; last < 6; last++) {
+    const n1 = [];
+    const n2 = [];
+    for (let f = 0; f < 6; f++) {
+      if (f === last || f === last - 3) continue; // no same or repeated-opposite face
+      for (let p = 0; p < 3; p++) n1.push(f * 3 + p);
+      for (const p of f === 0 || f === 3 ? [0, 1, 2] : [1]) n2.push(f * 3 + p);
+    }
+    NEXT1.push(n1);
+    NEXT2.push(n2);
+  }
+
+  // Base face turns (cubejs piece cycles). cp/ep: piece now in each slot;
+  // co/eo: orientation change applied to that piece.
+  const BASE = [
+    { cp: [3, 0, 1, 2, 4, 5, 6, 7], co: [0, 0, 0, 0, 0, 0, 0, 0], ep: [3, 0, 1, 2, 4, 5, 6, 7, 8, 9, 10, 11], eo: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0] },
+    { cp: [4, 1, 2, 0, 7, 5, 6, 3], co: [2, 0, 0, 1, 1, 0, 0, 2], ep: [8, 1, 2, 3, 11, 5, 6, 7, 4, 9, 10, 0], eo: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0] },
+    { cp: [1, 5, 2, 3, 0, 4, 6, 7], co: [1, 2, 0, 0, 2, 1, 0, 0], ep: [0, 9, 2, 3, 4, 8, 6, 7, 1, 5, 10, 11], eo: [0, 1, 0, 0, 0, 1, 0, 0, 1, 1, 0, 0] },
+    { cp: [0, 1, 2, 3, 5, 6, 7, 4], co: [0, 0, 0, 0, 0, 0, 0, 0], ep: [0, 1, 2, 3, 5, 6, 7, 4, 8, 9, 10, 11], eo: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0] },
+    { cp: [0, 2, 6, 3, 4, 1, 5, 7], co: [0, 1, 2, 0, 0, 2, 1, 0], ep: [0, 1, 10, 3, 4, 5, 9, 7, 8, 2, 6, 11], eo: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0] },
+    { cp: [0, 1, 3, 7, 4, 5, 2, 6], co: [0, 0, 1, 2, 0, 0, 2, 1], ep: [0, 1, 2, 11, 4, 5, 6, 10, 8, 9, 3, 7], eo: [0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 1, 1] },
+  ];
+  // Parity of the corner permutation after a move: PAR[parity * 18 + move].
+  const PAR = [
+    1, 0, 1, 1, 0, 1, 1, 0, 1, 1, 0, 1, 1, 0, 1, 1, 0, 1,
+    0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1, 0,
+  ];
+
+  // Facelet positions (0-based, in the 54-letter U R F D L B string) of each
+  // corner and edge, and the home colours of each piece in facelet order.
+  const CORNER_FACELETS = [[8, 9, 20], [6, 18, 38], [0, 36, 47], [2, 45, 11], [29, 26, 15], [27, 44, 24], [33, 53, 42], [35, 17, 51]];
+  const EDGE_FACELETS = [[5, 10], [7, 19], [3, 37], [1, 46], [32, 16], [28, 25], [30, 43], [34, 52], [23, 12], [21, 41], [50, 39], [48, 14]];
+  const CORNER_COLORS = ['URF', 'UFL', 'ULB', 'UBR', 'DFR', 'DLF', 'DBL', 'DRB'];
+  const EDGE_COLORS = ['UR', 'UF', 'UL', 'UB', 'DR', 'DF', 'DL', 'DB', 'FR', 'FL', 'BL', 'BR'];
+
+  // --- Helpers -------------------------------------------------------------
+
+  const fact = (n) => (n < 2 ? 1 : n * fact(n - 1));
+  const cnk = (n, k) => {
+    if (k > n) return 0;
+    let r = 1;
+    for (let i = 1; i <= k; i++) r = (r * (n - k + i)) / i;
+    return r;
+  };
+  // a[0] moves to a[r]; a[1..r] shift left.
+  const rotL = (a, r) => {
+    const t = a[0];
+    for (let i = 0; i < r; i++) a[i] = a[i + 1];
+    a[r] = t;
+  };
+  // a[r] moves to a[0]; a[0..r-1] shift right.
+  const rotR = (a, r) => {
+    const t = a[r];
+    for (let i = r; i > 0; i--) a[i] = a[i - 1];
+    a[0] = t;
+  };
+
+  // --- Coordinates ---------------------------------------------------------
+
+  // Index of pieces start..end inside perm: which slots they occupy (combination)
+  // times the order they are in (permutation). fromEnd counts slots from the end.
+  const permIndex = (perm, start, end, fromEnd) => {
+    const n = end - start + 1;
+    const total = perm.length;
+    const our = [];
+    let a = 0;
+    let x = 0;
+    for (let s = 0; s < total; s++) {
+      const p = perm[fromEnd ? total - 1 - s : s];
+      if (p >= start && p <= end) {
+        a += cnk(s, x + 1);
+        our[fromEnd ? n - 1 - x : x] = p;
+        x++;
+      }
+    }
+    let b = 0;
+    for (let j = n - 1; j >= 0; j--) {
+      let k = 0;
+      while (our[j] !== start + j) {
+        rotL(our, j);
+        k++;
+      }
+      b = (j + 1) * b + k;
+    }
+    return a * fact(n) + b;
+  };
+
+  // Inverse of permIndex: fills perm (other slots get -1).
+  const setPermIndex = (perm, start, end, fromEnd, index) => {
+    const n = end - start + 1;
+    const total = perm.length;
+    let a = Math.floor(index / fact(n));
+    let b = index % fact(n);
+    const our = [];
+    for (let i = 0; i < n; i++) our[i] = start + i;
+    for (let j = 1; j < n; j++) {
+      let k = b % (j + 1);
+      b = Math.floor(b / (j + 1));
+      while (k-- > 0) rotR(our, j);
+    }
+    perm.fill(-1);
+    let x = n - 1;
+    for (let s = total - 1; s >= 0; s--) {
+      const c = cnk(s, x + 1);
+      if (a >= c) {
+        perm[fromEnd ? total - 1 - s : s] = our[fromEnd ? n - 1 - x : x];
+        a -= c;
+        x--;
+      }
+    }
+  };
+
+  const twistOf = (s) => {
+    let v = 0;
+    for (let i = 0; i < 7; i++) v = 3 * v + s.co[i];
+    return v;
+  };
+  const setTwist = (s, v) => {
+    let p = 0;
+    for (let i = 6; i >= 0; i--) {
+      s.co[i] = v % 3;
+      p += s.co[i];
+      v = Math.floor(v / 3);
+    }
+    s.co[7] = (3 - (p % 3)) % 3;
+  };
+  const flipOf = (s) => {
+    let v = 0;
+    for (let i = 0; i < 11; i++) v = 2 * v + s.eo[i];
+    return v;
+  };
+  const setFlip = (s, v) => {
+    let p = 0;
+    for (let i = 10; i >= 0; i--) {
+      s.eo[i] = v % 2;
+      p += s.eo[i];
+      v = Math.floor(v / 2);
+    }
+    s.eo[11] = (2 - (p % 2)) % 2;
+  };
+  const cornerParity = (cp) => {
+    let s = 0;
+    for (let i = 1; i < 8; i++) for (let j = 0; j < i; j++) if (cp[j] > cp[i]) s++;
+    return s % 2;
+  };
+
+  // Apply a face turn (base[f]) to a state in place.
+  const applyBase = (s, f) => {
+    const m = BASE[f];
+    const { cp, co, ep, eo } = s;
+    s.cp = m.cp.map((from) => cp[from]);
+    s.co = m.cp.map((from, to) => (co[from] + m.co[to]) % 3);
+    s.ep = m.ep.map((from) => ep[from]);
+    s.eo = m.ep.map((from, to) => (eo[from] + m.eo[to]) % 2);
+  };
+
+  // coordinate name -> [size, read from state, write to state]
+  const COORDS = {
+    twist: [2187, (s) => twistOf(s), (s, v) => setTwist(s, v)],
+    flip: [2048, (s) => flipOf(s), (s, v) => setFlip(s, v)],
+    FRtoBR: [11880, (s) => permIndex(s.ep, 8, 11, true), (s, v) => setPermIndex(s.ep, 8, 11, true, v)],
+    URFtoDLF: [20160, (s) => permIndex(s.cp, 0, 5, false), (s, v) => setPermIndex(s.cp, 0, 5, false, v)],
+    URtoDF: [20160, (s) => permIndex(s.ep, 0, 5, false), (s, v) => setPermIndex(s.ep, 0, 5, false, v)],
+    URtoUL: [1320, (s) => permIndex(s.ep, 0, 2, false), (s, v) => setPermIndex(s.ep, 0, 2, false, v)],
+    UBtoDF: [1320, (s) => permIndex(s.ep, 3, 5, false), (s, v) => setPermIndex(s.ep, 3, 5, false, v)],
+  };
+
+  // Move table: T[index * 18 + move] = index after that move.
+  const buildMoveTable = ([size, get, set]) => {
+    const t = new Int32Array(size * 18);
+    const s = { cp: [0, 1, 2, 3, 4, 5, 6, 7], co: new Array(8).fill(0), ep: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11], eo: new Array(12).fill(0) };
+    for (let i = 0; i < size; i++) {
+      set(s, i);
+      for (let f = 0; f < 6; f++) {
+        for (let p = 0; p < 3; p++) {
+          applyBase(s, f);
+          t[i * 18 + f * 3 + p] = get(s);
+        }
+        applyBase(s, f); // fourth quarter turn restores the state
+      }
+    }
+    return t;
+  };
+
+  // Phase 2 start: merge the URtoUL and UBtoDF coordinates into URtoDF.
+  // Index is URtoUL * 336 + UBtoDF; -1 marks a collision.
+  const buildMerge = () => {
+    const t = new Int32Array(336 * 336);
+    for (let u = 0; u < 336; u++) {
+      for (let w = 0; w < 336; w++) {
+        const a = new Array(12).fill(-1);
+        const b = new Array(12).fill(-1);
+        setPermIndex(a, 0, 2, false, u);
+        setPermIndex(b, 3, 5, false, w);
+        let ok = true;
+        for (let i = 0; i < 8 && ok; i++) {
+          if (a[i] === -1) continue;
+          if (b[i] !== -1) ok = false;
+          else b[i] = a[i];
+        }
+        t[u * 336 + w] = ok ? permIndex(b, 0, 5, false) : -1;
+      }
+    }
+    return t;
+  };
+
+  // Pruning table: distance to the goal for each index, stored one byte per entry.
+  const buildPrune = (size, moves, step) => {
+    const t = new Uint8Array(size).fill(15);
+    t[0] = 0;
+    let done = 1;
+    for (let depth = 0; done < size; depth++) {
+      for (let i = 0; i < size; i++) {
+        if (t[i] !== depth) continue;
+        for (const m of moves) {
+          const j = step(i, m);
+          if (t[j] === 15) {
+            t[j] = depth + 1;
+            done++;
+          }
+        }
+      }
+    }
+    return t;
+  };
+
+  let tables = null;
+  // Built on the first solve, not at import time.
+  const getTables = () => {
+    if (tables) return tables;
+    const M = {};
+    for (const name of Object.keys(COORDS)) M[name] = buildMoveTable(COORDS[name]);
+    M.merge = buildMerge();
+    // slice = FRtoBR / 24 (position of the four equator edges), 24 = permutations in phase 2.
+    const ds = (slice, m) => Math.floor(M.FRtoBR[slice * 24 * 18 + m] / 24);
+    const P = {
+      sliceTwist: buildPrune(495 * 2187, ALL1, (i, m) => {
+        const slice = i % 495;
+        const twist = (i - slice) / 495;
+        return M.twist[twist * 18 + m] * 495 + ds(slice, m);
+      }),
+      sliceFlip: buildPrune(495 * 2048, ALL1, (i, m) => {
+        const slice = i % 495;
+        const flip = (i - slice) / 495;
+        return M.flip[flip * 18 + m] * 495 + ds(slice, m);
+      }),
+      sliceURFtoDLFParity: buildPrune(24 * 20160 * 2, ALL2, (i, m) => {
+        const urf = Math.floor(i / 48);
+        const slice = Math.floor(i / 2) % 24;
+        return (M.URFtoDLF[urf * 18 + m] * 24 + M.FRtoBR[slice * 18 + m]) * 2 + PAR[(i % 2) * 18 + m];
+      }),
+      sliceURtoDFParity: buildPrune(24 * 20160 * 2, ALL2, (i, m) => {
+        const urd = Math.floor(i / 48);
+        const slice = Math.floor(i / 2) % 24;
+        return (M.URtoDF[urd * 18 + m] * 24 + M.FRtoBR[slice * 18 + m]) * 2 + PAR[(i % 2) * 18 + m];
+      }),
+    };
+    tables = { M, P };
+    return tables;
+  };
+
+  // --- Search --------------------------------------------------------------
+
+  // Two-phase IDA* search. Nodes form a parent chain; each node records the
+  // move that led to it. Returns the move list (numbers) or throws.
+  const solveState = (s, maxDepth) => {
+    const { M, P } = getTables();
+    const minDist1 = (n) => Math.max(P.sliceFlip[495 * n.flip + n.slice], P.sliceTwist[495 * n.twist + n.slice]);
+    const minDist2 = (n) =>
+      Math.max(
+        P.sliceURtoDFParity[(24 * n.URtoDF + n.FRtoBR) * 2 + n.parity],
+        P.sliceURFtoDLFParity[(24 * n.URFtoDLF + n.FRtoBR) * 2 + n.parity],
+      );
+    const next1 = (n, m) => ({
+      parent: n,
+      move: m,
+      depth: n.depth + 1,
+      flip: M.flip[n.flip * 18 + m],
+      twist: M.twist[n.twist * 18 + m],
+      slice: Math.floor(M.FRtoBR[n.slice * 24 * 18 + m] / 24),
+    });
+    // Phase 2 coordinates, computed lazily along the parent chain.
+    const fill2 = (n) => {
+      if (n.URFtoDLF !== undefined) return;
+      const p = n.parent;
+      fill2(p);
+      const m = n.move;
+      n.URFtoDLF = M.URFtoDLF[p.URFtoDLF * 18 + m];
+      n.FRtoBR = M.FRtoBR[p.FRtoBR * 18 + m];
+      n.parity = PAR[p.parity * 18 + m];
+      n.URtoUL = M.URtoUL[p.URtoUL * 18 + m];
+      n.UBtoDF = M.UBtoDF[p.UBtoDF * 18 + m];
+    };
+    const next2 = (n, m) => ({
+      parent: n,
+      move: m,
+      URFtoDLF: M.URFtoDLF[n.URFtoDLF * 18 + m],
+      FRtoBR: M.FRtoBR[n.FRtoBR * 18 + m],
+      parity: PAR[n.parity * 18 + m],
+      URtoDF: M.URtoDF[n.URtoDF * 18 + m],
+    });
+
+    const root = {
+      parent: null,
+      move: -1,
+      depth: 0,
+      flip: flipOf(s),
+      twist: twistOf(s),
+      slice: 0,
+      URFtoDLF: permIndex(s.cp, 0, 5, false),
+      FRtoBR: permIndex(s.ep, 8, 11, true),
+      parity: cornerParity(s.cp),
+      URtoUL: permIndex(s.ep, 0, 2, false),
+      UBtoDF: permIndex(s.ep, 3, 5, false),
+    };
+    root.slice = Math.floor(root.FRtoBR / 24);
+
+    let found = null;
+    const phase2 = (n, depth) => {
+      if (depth === 0) {
+        if (minDist2(n) === 0) found = n;
+        return;
+      }
+      if (minDist2(n) > depth) return;
+      for (const m of n.move < 0 ? ALL2 : NEXT2[Math.floor(n.move / 3)]) {
+        phase2(next2(n, m), depth - 1);
+        if (found) return;
+      }
+    };
+    const phase2search = (n) => {
+      fill2(n);
+      n.URtoDF = M.merge[n.URtoUL * 336 + n.UBtoDF];
+      for (let d = 1; d <= maxDepth - n.depth && !found; d++) phase2(n, d);
+    };
+    const phase1 = (n, depth) => {
+      if (depth === 0) {
+        if (minDist1(n) === 0 && (n.move < 0 || !ALL2.includes(n.move))) phase2search(n);
+        return;
+      }
+      if (minDist1(n) > depth) return;
+      for (const m of n.move < 0 ? ALL1 : NEXT1[Math.floor(n.move / 3)]) {
+        phase1(next1(n, m), depth - 1);
+        if (found) return;
+      }
+    };
+
+    for (let d = 1; d <= maxDepth && !found; d++) phase1(root, d);
+    if (!found) throw new Error('solveKociemba: no solution within the depth limit');
+    const moves = [];
+    for (let n = found; n.parent; n = n.parent) moves.push(n.move);
+    return moves.reverse();
+  };
+
+  // --- Facelet string -> piece state --------------------------------------
+
+  const parse = (str) => {
+    if (typeof str !== 'string' || str.length !== 54) throw new Error('solveKociemba: expected a 54-letter state string');
+    for (let f = 0; f < 6; f++) {
+      if (str[9 * f + 4] !== FACE[f]) throw new Error('solveKociemba: centre stickers must be in home positions (face turns only)');
+    }
+    const s = { cp: [], co: [], ep: [], eo: [] };
+    for (let i = 0; i < 8; i++) {
+      const c = CORNER_FACELETS[i].map((k) => str[k]);
+      let o = 0;
+      while (o < 3 && c[o] !== 'U' && c[o] !== 'D') o++;
+      const j = CORNER_COLORS.findIndex((k) => k[1] === c[(o + 1) % 3] && k[2] === c[(o + 2) % 3]);
+      if (o === 3 || j < 0) throw new Error('solveKociemba: invalid corner in state');
+      s.cp[i] = j;
+      s.co[i] = o;
+    }
+    for (let i = 0; i < 12; i++) {
+      const a = str[EDGE_FACELETS[i][0]];
+      const b = str[EDGE_FACELETS[i][1]];
+      let j = EDGE_COLORS.findIndex((k) => k[0] === a && k[1] === b);
+      let o = 0;
+      if (j < 0) {
+        j = EDGE_COLORS.findIndex((k) => k[0] === b && k[1] === a);
+        o = 1;
+      }
+      if (j < 0) throw new Error('solveKociemba: invalid edge in state');
+      s.ep[i] = j;
+      s.eo[i] = o;
+    }
+    return s;
+  };
+
+  const solve = (str) => {
+    const s = parse(str);
+    const solved =
+      s.cp.every((p, i) => p === i) && s.co.every((o) => o === 0) && s.ep.every((p, i) => p === i) && s.eo.every((o) => o === 0);
+    if (solved) return [];
+    return solveState(s, 22).map((m) => FACE[Math.floor(m / 3)] + SUFFIX[m % 3]);
+  };
+
+  return { solve };
+})();
+
+/**
+ * Solve a cube with the two-phase (Kociemba) algorithm.
+ *
+ * @param {string} state 54 letters from Cube.stateString() (faces U R F D L B,
+ *   row by row). Centres must be in their home positions.
+ * @returns {string[]} move tokens (U D L R F B, each optionally with ' or 2)
+ *   that solve the cube when applied in order.
+ */
+function solveKociemba(state) {
+  return kociemba.solve(state);
+}
+
+// ---- src/solver/beginner.js ----
+// Beginner (layer-by-layer) solver.
+//
+// Ported from rubik_solver 0.2.0 (MIT, Solver/Beginner). The stages and move
+// tables are the original's; its cube model is replaced by a list of stickers.
+//
+// The original works in its own frame: white on D, yellow on U, red on F,
+// green on R, orange on B, blue on L, standard clockwise notation. Python face
+// X is our face PY[X] (a rotation), so every move and position is translated
+// when it is recorded, and colours are translated when the state is read. Everything lives inside the function so that nothing else
+// is exported into the shared build scope.
+
+/**
+ * Solve a cube given as Cube.stateString() (54 letters, U R F D L B).
+ * Returns project move tokens that solve it when applied in order.
+ */
+function solveBeginner(state) {
+  // Our faces: outward normal, screen right, screen up (same as cube.js FACES).
+  const OUR = {
+    U: { n: [0, 1, 0], r: [1, 0, 0], u: [0, 0, -1] },
+    R: { n: [1, 0, 0], r: [0, 0, -1], u: [0, 1, 0] },
+    F: { n: [0, 0, 1], r: [1, 0, 0], u: [0, 1, 0] },
+    D: { n: [0, -1, 0], r: [1, 0, 0], u: [0, 0, 1] },
+    L: { n: [-1, 0, 0], r: [0, 0, 1], u: [0, 1, 0] },
+    B: { n: [0, 0, -1], r: [-1, 0, 0], u: [0, 1, 0] },
+  };
+  const STATE_ORDER = 'URFDLB';
+  // Original face -> our face (a rotation: the original's default scheme is
+  // red F, green R, orange B, blue L, yellow U, white D).
+  const PY = { F: 'R', R: 'F', B: 'L', L: 'B', U: 'D', D: 'U' };
+  // Our face letter (= sticker home) -> colour name used by the original.
+  const COLOUR = { U: 'W', D: 'Y', F: 'G', L: 'O', R: 'R', B: 'B' };
+
+  // Move tables from the original (original notation).
+  const CROSS_STEPS = {
+    U: { R: [], L: [], F: [], B: [] },
+    D: { R: ['R2'], L: ['L2'], F: ['F2'], B: ['B2'] },
+    F: { U: ['F', 'R', "U'", "R'", "F'"], D: ["F'", 'R', "U'", "R'"], R: ['R', 'U', "R'"], L: ["L'", "U'", 'L'] },
+    B: { U: ['B', 'L', "U'", "L'", "B'"], D: ['B', "R'", 'U', 'R'], R: ["R'", 'U', 'R'], L: ['L', "U'", "L'"] },
+    L: { U: ['L', 'F', "U'", "F'", "L'"], D: ["L'", 'F', "U'", "F'"], F: ['F', "U'", "F'"], B: ["B'", 'U', 'B'] },
+    R: { U: ["R'", "F'", 'U', 'F', 'R'], D: ['R', "F'", 'U', 'F'], F: ["F'", 'U', 'F'], B: ['B', "U'", "B'"] },
+  };
+  const CORNER_STEPS = {
+    DFR: { F: ['R', "U'", "R'"], R: ['R', 'U', "R'", "U'"] },
+    DFL: { F: ["L'", 'U', 'L', "U'"], L: ["L'", "U'", 'L'], D: ["L'", "U'", 'L'] },
+    BDL: { B: ["B'", 'U2', 'B'], D: ["B'", 'U2', 'B'], L: ["B'", 'U', 'B', 'U2'] },
+    BDR: { B: ['B', 'U', "B'"], D: ['B', 'U', "B'"], R: ['B', "U'", "B'", 'U'] },
+    BRU: { B: ['U'], R: ['U'], U: ['U'] },
+    BLU: { B: ['U2'], L: ['U2'], U: ['U2'] },
+    FLU: { F: ["U'"], L: ["U'"], U: ["U'"] },
+  };
+  const CORNER_TO_TOP = { F: ["F'", "U'", 'F'], R: ['R', 'U', "R'"], U: ['R', 'U2', "R'", "U'", 'R', 'U', "R'"] };
+  const F2R = ['U', 'R', "U'", "R'", "U'", "F'", 'U', 'F'];
+  const F2L = ["U'", "L'", 'U', 'L', 'U', 'F', "U'", "F'"];
+  const YELLOW_CROSS_ALG = ['F', 'R', 'U', "R'", "U'", "F'"];
+  const YELLOW_EDGE_ALG = ['R', 'U', "R'", 'U', 'R', 'U2', "R'"];
+  const YELLOW_CORNER_ALG = ['U', 'R', "U'", "L'", 'U', "R'", "U'", 'L'];
+  const YELLOW_ORIENT_ALG = ["R'", "D'", 'R', 'D'];
+
+  const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+  const same = (a, b) => a.every((v, i) => v === b[i]);
+  const pick = (table, a, b) => (table[a] && table[a][b]) || [];
+
+  // Original notation -> project notation. The original's Y follows its U,
+  // which is our D, so it is a whole-cube turn we write as y'.
+  const toProject = (token) => {
+    if (token[0] !== 'Y') return PY[token[0]] + token.slice(1);
+    return { '': "y'", "'": 'y', 2: 'y2' }[token.slice(1)];
+  };
+
+  // Sticker list: p = position, n = outward normal, c = colour (original names).
+  const stickers = [];
+  for (let k = 0; k < 54; k++) {
+    const face = OUR[STATE_ORDER[Math.floor(k / 9)]];
+    const row = Math.floor((k % 9) / 3);
+    const col = (k % 9) % 3;
+    const p = [0, 1, 2].map((i) => face.n[i] + face.r[i] * (col - 1) + face.u[i] * (1 - row));
+    stickers.push({ p, n: face.n, c: COLOUR[state[k]] });
+  }
+
+  const N = (x) => OUR[PY[x]].n;
+  const faceOf = (n) => Object.keys(PY).find((x) => same(N(x), n));
+  const keyOfPos = (p) => Object.keys(PY).filter((x) => dot(N(x), p) === 1).sort().join('');
+  const posOfKey = (key) => [0, 1, 2].map((i) => [...key].reduce((sum, x) => sum + N(x)[i], 0));
+
+  // Facings of the cubie at a position key, e.g. at('FU') -> { F: 'G', U: 'W' }.
+  const at = (key) => {
+    const p = posOfKey(key);
+    const facings = {};
+    for (const s of stickers) if (same(s.p, p)) facings[faceOf(s.n)] = s.c;
+    return facings;
+  };
+  const colorFacing = (facings, c) => Object.keys(facings).find((x) => facings[x] === c) || null;
+  // Position key of the cubie showing exactly these colours (like search_by_colors).
+  const search = (...colors) => {
+    const want = [...new Set(colors)].sort().join();
+    return [...new Set(stickers.map((s) => keyOfPos(s.p)))].find(
+      (key) => Object.values(at(key)).sort().join() === want,
+    );
+  };
+
+  // Quarter turn, clockwise seen from outside the face with normal `axis`.
+  const turn = (axis, v) => {
+    const d = dot(axis, v);
+    const c = [axis[1] * v[2] - axis[2] * v[1], axis[2] * v[0] - axis[0] * v[2], axis[0] * v[1] - axis[1] * v[0]];
+    return axis.map((a, i) => a * d - c[i]);
+  };
+
+  const out = [];
+  const move = (token) => {
+    const letter = token[0];
+    const suffix = token.slice(1);
+    const turns = suffix === "'" ? 3 : suffix === '2' ? 2 : 1;
+    const whole = letter === 'Y';
+    const axis = N(whole ? 'U' : letter);
+    for (const s of stickers) {
+      if (!whole && dot(axis, s.p) !== 1) continue;
+      for (let t = 0; t < turns; t++) {
+        s.p = turn(axis, s.p);
+        s.n = turn(axis, s.n);
+      }
+    }
+    out.push(toProject(token));
+  };
+  const run = (tokens) => tokens.forEach(move);
+
+  // 1. White cross on the original's D face, one edge at a time.
+  for (const color of 'RGOB') {
+    const facings = at(search('W', color));
+    run(pick(CROSS_STEPS, colorFacing(facings, 'W'), colorFacing(facings, color)));
+    while (at('FU').U !== 'W' || at('FU').F !== color) move('U');
+    move('F2');
+    move('Y');
+  }
+
+  // 2. White corners of the bottom layer.
+  for (let i = 0; i < 4; i++) {
+    const goal = search('W', at('F').F, at('R').R);
+    const steps = pick(CORNER_STEPS, goal, colorFacing(at(goal), 'W'));
+    run(steps);
+    if (steps.length > 0 || goal !== 'DFR') {
+      run(CORNER_TO_TOP[colorFacing(at('FRU'), 'W')] || []);
+    }
+    move('Y');
+  }
+
+  // 3. Middle layer edges.
+  const middleSolved = () => {
+    const f = at('F').F;
+    const b = at('B').B;
+    const l = at('L').L;
+    const r = at('R').R;
+    return (
+      at('FL').F === f && at('FL').L === l && at('FR').F === f && at('FR').R === r &&
+      at('BL').B === b && at('BL').L === l && at('BR').B === b && at('BR').R === r
+    );
+  };
+  let step = 0;
+  while (!middleSolved() && step <= 6) {
+    const fu = at('FU');
+    step++;
+    if (!colorFacing(fu, 'Y')) {
+      step = 0;
+      const face = search(fu.F);
+      if (face === 'L') run(['U', "Y'"]);
+      else if (face === 'R') run(["U'", 'Y']);
+      else if (face === 'B') run(['U2', 'Y2']);
+      run(at('FU').U === at('R').R ? F2R : F2L);
+    } else {
+      const fr = at('FR');
+      if ((fr.F !== at('F').F || fr.R !== at('R').R) && !colorFacing(fr, 'Y')) run(F2R);
+    }
+    move('Y');
+  }
+
+  // 4. Yellow cross on the original's U face.
+  const yellowUp = (e) => colorFacing(at(e), 'Y') === 'U';
+  const upEdges = ['FU', 'RU', 'LU', 'BU'].filter(yellowUp);
+  if (upEdges.length === 0) {
+    run(YELLOW_CROSS_ALG);
+    move('U2');
+    run(YELLOW_CROSS_ALG);
+    run(YELLOW_CROSS_ALG);
+  } else if (upEdges.length === 2) {
+    const line = (upEdges.includes('FU') && upEdges.includes('BU')) || (upEdges.includes('RU') && upEdges.includes('LU'));
+    if (!line) {
+      while (!(yellowUp('BU') && yellowUp('LU'))) move('U');
+      run(YELLOW_CROSS_ALG);
+    }
+    while (!(yellowUp('RU') && yellowUp('LU'))) move('U');
+    run(YELLOW_CROSS_ALG);
+  }
+
+  // 5a. Yellow face: bring the side edges into their colour order.
+  const edgesPlaced = () => {
+    const ring = [at('FU').F, at('RU').R, at('BU').B, at('LU').L];
+    const g = ring.indexOf('G');
+    return ['G', ...ring.slice(g + 1), ...ring.slice(0, g)].join('') === 'GOBR';
+  };
+  let turns = 0;
+  while (!edgesPlaced()) {
+    turns++;
+    if (turns >= 4) {
+      turns = 0;
+      run(YELLOW_EDGE_ALG); // break a cycle
+    }
+    run(YELLOW_EDGE_ALG);
+    move("Y'");
+  }
+
+  // 5b. Yellow face: place the corners.
+  const cornerPlaced = (corner) => {
+    const colors = Object.values(at(corner));
+    return [...corner.replace('U', '')].every((e) => colors.includes(at(`${e}U`)[e]));
+  };
+  const placedCorners = () => ['FRU', 'FLU', 'BRU', 'BLU'].filter(cornerPlaced);
+  while (placedCorners().length !== 4) {
+    if (placedCorners().length === 1) {
+      while (placedCorners()[0] !== 'FRU') move('U');
+    }
+    run(YELLOW_CORNER_ALG);
+  }
+
+  // 5c. Orient the corners, then align the top layer.
+  for (let i = 0; i < 4; i++) {
+    while (at('FRU').U !== 'Y') run(YELLOW_ORIENT_ALG);
+    move('U');
+  }
+  while (at('F').F !== at('FU').F) move('U');
+
+  return out;
+}
+
+// ---- src/game.js ----
+// Game rules on top of the Cube model: move counter, timer, undo, scramble,
+// solved detection. No DOM and no rendering; the clock and RNG are injectable
+// so it can be tested.
+//
+// The renderer treats Game as the source of truth and animates the moves it
+// is told about; it never has to ask the cube what the state is.
+
+
+const FACE_MOVES = ['U', 'D', 'L', 'R', 'F', 'B'];
+const SUFFIXES = ['', "'", '2'];
+const AXIS_OF = { U: 'y', D: 'y', L: 'x', R: 'x', F: 'z', B: 'z' };
+
+class Game {
+  /**
+   * @param {object} [options]
+   * @param {Cube} [options.cube]
+   * @param {() => number} [options.now]  clock in ms
+   * @param {() => number} [options.rng]  random in [0,1)
+   */
+  constructor({ cube = new Cube(), now = () => performance.now(), rng = Math.random } = {}) {
+    this.cube = cube;
+    this.now = now;
+    this.rng = rng;
+    this.listeners = new Set();
+    this.log = []; // every move applied to the cube since it was last solved, so a saved game can be rebuilt
+    this.#clear();
+  }
+
+  #clear() {
+    this.history = []; // the player's moves, for undo and the move counter
+    this.redoStack = []; // moves taken back by undo, newest last; a new move of the player's clears it
+    this.startTime = null;
+    this.endTime = null;
+    this.armed = false; // true after a scramble, so finishing counts as a solve
+    this.resolvedBy = ''; // name of the solver that resolved the game, while it is resolved
+    this.status = 'idle'; // 'idle' | 'playing' | 'solved' (by the player) | 'resolved' (by the solver)
+    this.pausedAt = null; // clock reading when the game was paused, or null while running
+    this.pausedTotal = 0; // milliseconds spent paused so far
+  }
+
+  /** Subscribe to changes. fn(type, game), type: 'move' | 'scramble' | 'reset' | 'solved' | 'pause' | 'resume'. Returns unsubscribe. */
+  on(fn) {
+    this.listeners.add(fn);
+    return () => this.listeners.delete(fn);
+  }
+
+  #emit(type) {
+    for (const fn of this.listeners) fn(type, this);
+  }
+
+  get moveCount() {
+    return this.history.length;
+  }
+
+  get paused() {
+    return this.pausedAt !== null;
+  }
+
+  /** The game has ended, by solving it or by resolving it. Moves then start a fresh free play. */
+  get finished() {
+    return this.status === 'solved' || this.status === 'resolved';
+  }
+
+  /** Milliseconds on the clock: 0 before the first move, frozen while paused or once solved. */
+  get elapsed() {
+    if (this.startTime === null) return 0;
+    const end = this.endTime ?? this.pausedAt ?? this.now();
+    return end - this.startTime - this.pausedTotal;
+  }
+
+  /** Stop the clock. Only a game in progress can be paused. Returns true if it paused. */
+  pause() {
+    if (this.status !== 'playing' || this.paused) return false;
+    this.pausedAt = this.now();
+    this.#emit('pause');
+    return true;
+  }
+
+  /** Start the clock again after a pause. Returns true if it resumed. */
+  resume() {
+    if (!this.paused) return false;
+    this.pausedTotal += this.now() - this.pausedAt;
+    this.pausedAt = null;
+    this.#emit('resume');
+    return true;
+  }
+
+  /** A random scramble in standard notation (not applied). */
+  generateScramble(length = 22) {
+    const moves = [];
+    const axes = []; // axis of each move so far
+    while (moves.length < length) {
+      const face = FACE_MOVES[Math.floor(this.rng() * FACE_MOVES.length)];
+      const prev = moves[moves.length - 1];
+      if (prev && prev[0] === face) continue; // never the same face twice in a row
+      const axis = AXIS_OF[face];
+      const n = axes.length;
+      if (n >= 2 && axes[n - 1] === axis && axes[n - 2] === axis) continue; // avoid R L R
+      const suffix = SUFFIXES[Math.floor(this.rng() * SUFFIXES.length)];
+      moves.push(face + suffix);
+      axes.push(axis);
+    }
+    return moves;
+  }
+
+  /**
+   * Apply a move. Scramble moves don't count: the first one resets the
+   * counter and clock and arms the game; the timer starts on the player's first move.
+   */
+  perform(move, { scramble = false } = {}) {
+    if (this.finished) this.log = []; // a finished game leaves a solved cube, which is where the log starts again
+    this.cube.move(move);
+    this.log.push(move);
+    if (scramble) {
+      this.#clear();
+      this.armed = true;
+      this.#emit('scramble');
+      return;
+    }
+    if (this.finished) this.#clear(); // free play after a finished game starts a fresh count
+    this.history.push(move);
+    this.redoStack = []; // a new move starts a new branch, so the undone moves can no longer be redone
+    if (this.armed && this.startTime === null) {
+      this.startTime = this.now();
+      this.status = 'playing';
+    }
+    this.#emit('move');
+    this.#checkSolved();
+  }
+
+  #checkSolved() {
+    if (this.armed && this.cube.isSolved()) {
+      this.endTime = this.now();
+      this.status = 'solved';
+      this.armed = false;
+      this.#emit('solved');
+    }
+  }
+
+  /**
+   * Resolve: the solver takes over, so the game ends now. The clock stops here, and the solver's
+   * moves are not player moves: they are applied to cube directly and never reach history.
+   * Returns false if there is no game to end (already finished, or paused).
+   */
+  beginResolve(by = '') {
+    if (this.finished || this.paused) return false;
+    this.resolvedBy = by; // the solver's name, for the message
+    if (this.startTime !== null) this.endTime = this.now();
+    this.status = 'resolved';
+    this.armed = false;
+    this.#emit('resolved');
+    return true;
+  }
+
+  /** Take back the player's last move. Returns the move that was applied, or null. */
+  undo() {
+    if (this.history.length === 0 || this.finished) return null;
+    const move = this.history.pop();
+    this.redoStack.push(move);
+    const inverse = invertMove(move);
+    this.cube.move(inverse);
+    if (this.log.at(-1) === move) this.log.pop(); // the pair cancels, so the log stays short
+    else this.log.push(inverse);
+    this.#emit('move');
+    return inverse;
+  }
+
+  /** The move that redo would replay next, or null. */
+  get nextRedo() {
+    return this.redoStack.at(-1) ?? null;
+  }
+
+  /** Replay the move that undo took back. Returns the move that was applied, or null. */
+  redo() {
+    if (this.redoStack.length === 0 || this.finished) return null;
+    const move = this.redoStack.pop();
+    this.cube.move(move);
+    this.log.push(move);
+    this.history.push(move);
+    this.#emit('move');
+    return move;
+  }
+
+  /** Back to a solved cube with a fresh counter and clock. */
+  reset() {
+    this.cube.reset();
+    this.log = [];
+    this.#clear();
+    this.#emit('reset');
+  }
+
+  /**
+   * What a reload needs to carry on: the moves that built the cube, the undo and redo stacks, and the clock.
+   * A finished game is not worth keeping (its cube is solved), so there is nothing to save then.
+   */
+  snapshot() {
+    if (this.finished) return null;
+    return {
+      v: 1,
+      log: this.log,
+      history: this.history,
+      redo: this.redoStack,
+      armed: this.armed,
+      status: this.status,
+      elapsed: this.elapsed,
+    };
+  }
+
+  /**
+   * Rebuild a game from snapshot(). Returns false, leaving the game untouched, if the data is not a valid
+   * snapshot. The restored game is never paused: the clock carries on from the saved time.
+   */
+  restore(snap) {
+    const moves = (list) => Array.isArray(list) && list.length <= 5000 && list.every((m) => typeof m === 'string');
+    if (!snap || snap.v !== 1 || !moves(snap.log) || !moves(snap.history) || !moves(snap.redo)) return false;
+    if (snap.status !== 'idle' && snap.status !== 'playing') return false;
+    const cube = new Cube();
+    try {
+      for (const m of [...snap.log, ...snap.history, ...snap.redo]) cube.move(m); // validates every token
+      cube.reset();
+      for (const m of snap.log) cube.move(m);
+    } catch {
+      return false;
+    }
+    this.cube.reset();
+    for (const m of snap.log) this.cube.move(m);
+    this.log = [...snap.log];
+    this.history = [...snap.history];
+    this.redoStack = [...snap.redo];
+    this.armed = Boolean(snap.armed);
+    this.status = snap.status;
+    this.pausedAt = null;
+    this.pausedTotal = 0;
+    this.endTime = null;
+    const elapsed = Number.isFinite(snap.elapsed) ? Math.max(0, snap.elapsed) : 0;
+    this.startTime = snap.status === 'playing' ? this.now() - elapsed : null;
+    this.#emit('restore');
+    return true;
+  }
+}
+
+// ---- src/hud.js ----
+// Heads-up display: move counter, timer and the "Solved!" banner.
+
+function formatTime(ms) {
+  const total = Math.max(0, Math.floor(ms / 10)); // centiseconds
+  const cs = String(total % 100).padStart(2, '0');
+  const s = String(Math.floor(total / 100) % 60).padStart(2, '0');
+  const m = Math.floor(total / 6000);
+  return `${m}:${s}.${cs}`;
+}
+
+class Hud {
+  /** @param {import('./game.js').Game} game */
+  constructor(game) {
+    this.game = game;
+    this.movesEl = document.getElementById('moves');
+    this.timeEl = document.getElementById('time');
+    this.banner = document.getElementById('banner');
+    this.bannerTitle = document.getElementById('banner-title');
+    this.bannerText = document.getElementById('banner-text');
+
+    this.banner.addEventListener('click', () => (this.banner.hidden = true));
+    this.frame = null; // the animation frame of the running clock, if any
+
+    game.on((type) => {
+      if (type === 'solved') this.#showBanner('Solved!');
+      else if (type === 'resolved') this.#showBanner(this.game.resolvedBy ? `Auto-solved by "${this.game.resolvedBy}"` : 'Auto-solved', 'No score', true);
+      else this.banner.hidden = true;
+      this.#refresh();
+      this.#updateClock();
+    });
+    this.#refresh();
+    this.#updateClock();
+  }
+
+  /**
+   * The clock only needs a frame loop while it is actually running. Idle, paused and solved
+   * games redraw on game events alone, so the page is not woken 60 times a second for nothing.
+   */
+  #updateClock() {
+    const running = this.game.status === 'playing' && !this.game.paused;
+    if (running && this.frame === null) this.frame = requestAnimationFrame(this.#tick);
+  }
+
+  #tick = () => {
+    this.#refresh();
+    const running = this.game.status === 'playing' && !this.game.paused;
+    this.frame = running ? requestAnimationFrame(this.#tick) : null;
+  };
+
+  #refresh() {
+    // Only touch the DOM when a value changes: this runs every animation frame.
+    const moves = String(this.game.moveCount);
+    if (moves !== this.shownMoves) this.movesEl.textContent = this.shownMoves = moves;
+    const time = formatTime(this.game.elapsed);
+    if (time !== this.shownTime) this.timeEl.textContent = this.shownTime = time;
+  }
+
+  /** `assisted`: the solver did it, so the banner looks different and shows no time or move count. */
+  #showBanner(title, text = null, assisted = false) {
+    const n = this.game.moveCount;
+    this.bannerTitle.textContent = title;
+    this.bannerText.textContent = text ?? `${formatTime(this.game.elapsed)} · ${n} move${n === 1 ? '' : 's'}`;
+    this.banner.classList.toggle('assisted', assisted);
+    this.banner.hidden = false;
+  }
+}
+
+// ---- src/input.js ----
+// Mouse and touch controls.
+//   drag on a sticker      -> turn that layer (follows the pointer, snaps on release)
+//   drag on the background -> orbit the camera   (right mouse button orbits from anywhere)
+//   wheel / pinch          -> zoom
+//
+// Pointer events cover mouse, pen and touch. Two fingers always pinch-zoom, and a finger
+// that is still down after a pinch does nothing until every finger is up.
+
+
+const DRAG_THRESHOLD = 6; // px before a sticker press counts as a drag
+const SNAP_BIAS = 0.33; // fraction of a quarter turn past which a layer completes the turn
+
+const UNIT_AXES = [
+  [1, 0, 0], [-1, 0, 0],
+  [0, 1, 0], [0, -1, 0],
+  [0, 0, 1], [0, 0, -1],
+];
+
+/** Quarter turns for a drag of `p` quarter-turns of travel: rounds up once past SNAP_BIAS. */
+function snapQuarters(p) {
+  const a = Math.abs(p);
+  const whole = Math.floor(a);
+  return Math.sign(p) * (a - whole > SNAP_BIAS ? whole + 1 : whole);
+}
+
+class MouseControls {
+  /**
+   * @param {HTMLElement} el      the viewport
+   * @param {import('./view.js').CubeView} view
+   * @param {{ onTurn: (move: string, snapped: Promise<boolean>) => void }} handlers
+   *   onTurn: called with notation once a layer turn is released. `snapped` resolves true
+   *   when the layer has finished snapping into place (false if the snap was cancelled).
+   */
+  constructor(el, view, { onTurn, onSnapStart }) {
+    this.el = el;
+    this.view = view;
+    this.onTurn = onTurn;
+    this.onSnapStart = onSnapStart; // called with the snap's duration (ms) when a released layer starts to snap
+    this.state = null; // 'orbit' | 'grab' | 'turn' | 'pinch' session
+    this.pointerId = null; // the pointer that began the current single-pointer session
+    this.pointers = new Map(); // every pointer currently down: id -> {x, y}
+
+    el.addEventListener('pointerdown', this.#down);
+    el.addEventListener('pointermove', this.#move);
+    el.addEventListener('pointerup', this.#up);
+    el.addEventListener('pointercancel', this.#up);
+    el.addEventListener('lostpointercapture', this.#lost);
+    window.addEventListener('blur', () => {
+      this.cancel();
+      this.pointers.clear();
+    });
+    this.hoverFrame = 0; // pending hover pick, at most one per frame
+    this.hoverPoint = null;
+    el.addEventListener('pointerleave', () => {
+      this.#cancelHover();
+      if (!this.state) this.view.setHover(null);
+    });
+    el.addEventListener('wheel', this.#wheel, { passive: false });
+    el.addEventListener('contextmenu', (e) => e.preventDefault());
+  }
+
+  #down = (e) => {
+    if (e.button !== 0 && e.button !== 2) return;
+    this.pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    this.el.setPointerCapture(e.pointerId);
+
+    if (this.pointers.size >= 2) {
+      // A second finger turns the gesture into a pinch; a drag in progress springs back.
+      if (this.state && this.state.kind !== 'pinch') this.cancel();
+      this.state = { kind: 'pinch', dist: this.#pinchDistance() };
+      return;
+    }
+    if (this.state) return;
+
+    // Sticker presses start a layer turn, but not while another move is still animating.
+    const hit = e.button === 0 && !this.view.busy ? this.view.pickSticker(e.clientX, e.clientY) : null;
+    this.pointerId = e.pointerId;
+    document.body.classList.add('dragging');
+    this.view.setHover(null);
+    this.state = hit
+      ? { kind: 'grab', grab: hit, x0: e.clientX, y0: e.clientY }
+      : { kind: 'orbit', x: e.clientX, y: e.clientY };
+  };
+
+  #move = (e) => {
+    if (this.pointers.has(e.pointerId)) this.pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+
+    const s = this.state;
+    if (!s) {
+      // Not dragging: highlight the sticker under the cursor. Picking is the costly part of
+      // a move, so it runs once per frame, on the latest position.
+      this.hoverPoint = [e.clientX, e.clientY];
+      if (!this.hoverFrame) this.hoverFrame = requestAnimationFrame(this.#hoverFrame);
+      return;
+    }
+    if (s.kind === 'pinch') {
+      const dist = this.#pinchDistance();
+      if (s.dist > 0 && dist > 0) this.view.zoomBy(dist / s.dist);
+      s.dist = dist;
+      return;
+    }
+    if (e.pointerId !== this.pointerId) return;
+
+    if (s.kind === 'orbit') {
+      this.view.orbit(e.clientX - s.x, e.clientY - s.y);
+      s.x = e.clientX;
+      s.y = e.clientY;
+      return;
+    }
+
+    const dx = e.clientX - s.x0;
+    const dy = e.clientY - s.y0;
+
+    if (s.kind === 'grab') {
+      if (Math.hypot(dx, dy) < DRAG_THRESHOLD) return;
+      // Which of the four in-face directions does the drag point along on screen?
+      const { pos, normal } = s.grab;
+      const tangents = UNIT_AXES.filter((u) => u[0] * normal[0] + u[1] * normal[1] + u[2] * normal[2] === 0);
+      const tangent = pickTangent(tangents, tangents.map((t) => this.view.screenDir(t)), [dx, dy]);
+      const turn = turnFromDrag(pos, normal, tangent);
+      this.view.beginLayerDrag(turn.axis, turn.index);
+      this.state = { kind: 'turn', turn, dir: this.view.screenDir(tangent), x0: s.x0, y0: s.y0 };
+    }
+
+    const t = this.state;
+    t.progress = Math.min(2, Math.max(-2, (dx * t.dir[0] + dy * t.dir[1]) / this.view.pxPerQuarter));
+    this.view.setLayerAngle(t.progress * 90 * t.turn.turns);
+  };
+
+  #up = (e) => {
+    this.pointers.delete(e.pointerId);
+    if (this.state?.kind === 'pinch') {
+      if (this.pointers.size === 0) this.#endSession();
+      return;
+    }
+    if (this.state && e.pointerId === this.pointerId) this.#finish(true);
+  };
+
+  /** Pointer capture was taken away mid-drag (or the window lost focus): treat it as a release. */
+  #lost = (e) => {
+    if (this.state && e.pointerId === this.pointerId) this.#finish(true);
+  };
+
+  #hoverFrame = () => {
+    this.hoverFrame = 0;
+    if (this.state || !this.hoverPoint) return;
+    const [x, y] = this.hoverPoint;
+    this.view.setHover(this.view.busy ? null : this.view.pickSticker(x, y));
+  };
+
+  #cancelHover() {
+    if (this.hoverFrame) cancelAnimationFrame(this.hoverFrame);
+    this.hoverFrame = 0;
+    this.hoverPoint = null;
+  }
+
+  #endSession() {
+    this.state = null;
+    this.pointerId = null;
+    document.body.classList.remove('dragging');
+  }
+
+  /** End the current drag. `commit`: snap to the nearest quarter turn; otherwise spring back. */
+  #finish(commit) {
+    const s = this.state;
+    const pointerId = this.pointerId;
+    this.#endSession();
+    if (this.el.hasPointerCapture(pointerId)) this.el.releasePointerCapture(pointerId);
+
+    // view.drag is gone if Reset ran mid-drag; then there is nothing left to commit.
+    if (s.kind !== 'turn' || !this.view.drag) return;
+    const quarters = commit ? snapQuarters(s.progress ?? 0) * s.turn.turns : 0; // about +axis
+    const onStart = quarters !== 0 ? (ms) => this.onSnapStart?.(ms) : undefined; // a spring-back is silent
+    const snapped = this.view.endLayerDrag(quarters, { onStart }); // resolves once the layer has snapped
+    if (quarters !== 0) this.onTurn(layerTurnToMove(s.turn.axis, s.turn.index, quarters), snapped);
+  }
+
+  /** Abort any drag in progress without making a move (used by Reset). */
+  cancel() {
+    if (this.state && this.state.kind !== 'pinch') this.#finish(false);
+    else this.#endSession();
+  }
+
+  /** Distance between the first two pointers down, or 0 if there are fewer than two. */
+  #pinchDistance() {
+    const [a, b] = [...this.pointers.values()];
+    return a && b ? Math.hypot(a.x - b.x, a.y - b.y) : 0;
+  }
+
+  #wheel = (e) => {
+    e.preventDefault();
+    this.view.zoomBy(Math.exp(-e.deltaY * 0.001));
+  };
+}
+
+// ---- src/view.js ----
+// CSS 3D renderer for the cube. No libraries: every cubie is a <div> with six
+// face <div>s, positioned with matrix3d().
+//
+// Coordinate systems: the model (cube.js) is right-handed with +y up; CSS has
+// +y down. A model point (x,y,z) is drawn at CSS (x,-y,z), and a model rotation
+// matrix M becomes F·M·F with F = diag(1,-1,1). A model rotation of +θ about
+// +x/+y/+z therefore equals CSS rotateX(-θ) / rotateY(θ) / rotateZ(-θ).
+//
+// The view keeps its own `visual` Cube that lags behind the game while moves
+// are animating; the Game stays the source of truth for rules.
+
+
+const S = 100; // cubie edge in CSS px (design units; the whole scene is scaled to fit)
+const PERSPECTIVE = 1500; // px; applied to the viewport and reused by our own picking maths
+const BASE_DURATION = 180; // ms for one quarter turn at normal speed
+const SPEED_RANGE = [0.5, 2.5]; // animation speed multipliers the settings allow
+
+const STICKER_COLORS = {
+  U: '#f4f4f4', // white
+  D: '#ffd500', // yellow
+  F: '#009b48', // green
+  B: '#0046ad', // blue
+  R: '#b71234', // red
+  L: '#ff5800', // orange
+};
+
+// Where each face sits relative to the cubie centre, in CSS space.
+const FACE_TRANSFORM = {
+  F: `translateZ(${S / 2}px)`,
+  B: `rotateY(180deg) translateZ(${S / 2}px)`,
+  R: `rotateY(90deg) translateZ(${S / 2}px)`,
+  L: `rotateY(-90deg) translateZ(${S / 2}px)`,
+  U: `rotateX(90deg) translateZ(${S / 2}px)`,
+  D: `rotateX(-90deg) translateZ(${S / 2}px)`,
+};
+
+const ease = {
+  inOut: (t) => (t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2),
+  out: (t) => 1 - Math.pow(1 - t, 3),
+};
+
+const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
+const rad = (deg) => (deg * Math.PI) / 180;
+
+/** Is (x, y) inside the convex polygon `pts` (either winding)? */
+function insideConvex(pts, x, y) {
+  let sign = 0;
+  for (let i = 0; i < pts.length; i++) {
+    const [x1, y1] = pts[i];
+    const [x2, y2] = pts[(i + 1) % pts.length];
+    const cross = (x2 - x1) * (y - y1) - (y2 - y1) * (x - x1);
+    if (cross === 0) continue;
+    if (sign === 0) sign = Math.sign(cross);
+    else if (Math.sign(cross) !== sign) return false;
+  }
+  return true;
+}
+
+/** CSS matrix3d (column-major) for a cubie with model rotation `m` at grid position `p`. */
+function cubieMatrix(m, p) {
+  const r = (i, j) => m[i * 3 + j] * (i === 1 ? -1 : 1) * (j === 1 ? -1 : 1);
+  return (
+    `matrix3d(${r(0, 0)},${r(1, 0)},${r(2, 0)},0,` +
+    `${r(0, 1)},${r(1, 1)},${r(2, 1)},0,` +
+    `${r(0, 2)},${r(1, 2)},${r(2, 2)},0,` +
+    `${p[0] * S},${-p[1] * S},${p[2] * S},1)`
+  );
+}
+
+/** CSS rotation equal to a model rotation of `deg` degrees about +axis. */
+function layerRotation(axis, deg) {
+  if (axis === 'x') return `rotateX(${-deg}deg)`;
+  if (axis === 'y') return `rotateY(${deg}deg)`;
+  return `rotateZ(${-deg}deg)`;
+}
+
+class CubeView {
+  /** @param {HTMLElement} viewport element containing #world > #cube */
+  constructor(viewport) {
+    this.viewport = viewport;
+    this.world = viewport.querySelector('#world');
+    this.root = viewport.querySelector('#cube');
+    viewport.style.perspective = `${PERSPECTIVE}px`;
+    this.faceEls = new Map(); // `${cubieId}${homeFace}` -> sticker element
+    this.hovered = null;
+
+    this.visual = new Cube();
+    this.#setStartCamera();
+    this.baseScale = 1;
+    this.speed = 1; // animation speed multiplier, set from the settings
+    this.duration = BASE_DURATION; // ms for one animated quarter turn
+
+    this.generation = 0; // bumped by reset() to cancel in-flight animations
+    this.queued = new Set(); // per-frame draws already scheduled (see #queueFrame)
+    this.active = new Set(); // one token per animation/drag in progress
+    this.onChange = null; // called whenever a move or drag starts or ends, so the UI can follow busy
+    this.drag = null; // interactive layer drag, if any
+    this.chain = Promise.resolve(); // serialises animateMove calls
+
+    this.elements = this.#build();
+    this.resize();
+    window.addEventListener('resize', () => this.resize());
+    this.#renderAll();
+
+    // iOS WebKit sometimes builds the first frame (after a reload, or coming back to the page) without the 3D
+    // context, so the cube shows as one flat face until something turns it. Rebuilding it a moment later
+    // and whenever the page is shown again fixes that.
+    requestAnimationFrame(() => requestAnimationFrame(() => this.refresh3d()));
+    window.addEventListener('load', () => this.refresh3d());
+    setTimeout(() => this.refresh3d(), 400);
+    window.addEventListener('pageshow', () => this.refresh3d());
+    document.addEventListener('visibilitychange', () => { if (!document.hidden) this.refresh3d(); });
+  }
+
+  /** Make the browser rebuild the 3D rendering context of the cube, then put the camera back. */
+  refresh3d() {
+    for (const el of [this.world, this.root]) {
+      el.style.transformStyle = 'flat';
+      void el.offsetWidth; // the flat state has to be seen by the browser before 3D comes back
+      el.style.transformStyle = '';
+    }
+    this.#applyCamera();
+  }
+
+  /** True while a move is animating or a layer is being dragged. */
+  get busy() {
+    return this.active.size > 0;
+  }
+
+  #changed() {
+    this.onChange?.();
+  }
+
+  /** Screen pixels of drag that correspond to one quarter turn (roughly 1:1 with the cursor). */
+  get pxPerQuarter() {
+    return 2.5 * S * this.baseScale * this.zoom;
+  }
+
+  // --- building ------------------------------------------------------------
+
+  #build() {
+    const elements = [];
+    for (const cubie of this.visual.cubies) {
+      const el = document.createElement('div');
+      el.className = 'cubie';
+      el.dataset.id = String(cubie.id);
+      for (const face of FACE_ORDER) {
+        const faceEl = document.createElement('div');
+        faceEl.className = 'face';
+        faceEl.dataset.face = face;
+        faceEl.style.transform = FACE_TRANSFORM[face];
+        if (cubie.stickers.some((s) => s.color === face)) {
+          faceEl.classList.add('sticker');
+          faceEl.style.setProperty('--c', STICKER_COLORS[face]);
+          faceEl.append(document.createElement('i'));
+          this.faceEls.set(`${cubie.id}${face}`, faceEl);
+        }
+        el.append(faceEl);
+      }
+      this.root.append(el);
+      elements[cubie.id] = el;
+    }
+    return elements;
+  }
+
+  #base(cubie) {
+    return cubieMatrix(cubie.m, this.visual.position(cubie));
+  }
+
+  #renderIds(ids) {
+    for (const id of ids) {
+      this.elements[id].style.transform = this.#base(this.visual.cubies[id]);
+    }
+  }
+
+  #renderAll() {
+    this.#renderIds(this.visual.cubies.map((c) => c.id));
+  }
+
+  /** The resting transform of each cubie in `ids`; it does not change while their layer turns, so it is built once. */
+  #bases(ids) {
+    return ids.map((id) => this.#base(this.visual.cubies[id]));
+  }
+
+  #renderLayer(ids, axis, deg, bases) {
+    const turn = layerRotation(axis, deg);
+    ids.forEach((id, k) => {
+      this.elements[id].style.transform = `${turn} ${bases[k]}`;
+    });
+  }
+
+  #layerIds(axis, indices) {
+    const ai = AXES.indexOf(axis);
+    return this.visual.cubies
+      .filter((c) => indices.includes(this.visual.position(c)[ai]))
+      .map((c) => c.id);
+  }
+
+  // --- camera --------------------------------------------------------------
+
+  resize() {
+    this.baseScale = Math.min(window.innerWidth, window.innerHeight) / 650;
+    this.#applyCamera();
+  }
+
+  #applyCamera() {
+    const s = this.baseScale * this.zoom;
+    this.world.style.transform = `scale3d(${s},${s},${s}) rotateX(${this.rx}deg) rotateY(${this.ry}deg)`;
+  }
+
+  /**
+   * Pointer input can arrive faster than the screen refreshes. Angles and zoom update at once
+   * (so picking is always current), but the DOM is written at most once per frame.
+   */
+  #queueFrame(key, draw) {
+    if (this.queued.has(key)) return;
+    this.queued.add(key);
+    requestAnimationFrame(() => {
+      this.queued.delete(key);
+      draw();
+    });
+  }
+
+  #queueCamera() {
+    this.#queueFrame('camera', () => this.#applyCamera());
+  }
+
+  /** Rotate the view by a mouse drag of (dx, dy) pixels. */
+  orbit(dx, dy) {
+    this.ry += dx * 0.4;
+    this.rx = clamp(this.rx - dy * 0.4, -90, 90);
+    this.#queueCamera();
+  }
+
+  zoomBy(factor) {
+    this.zoom = clamp(this.zoom * factor, 0.45, 2.4);
+    this.#queueCamera();
+  }
+
+  /** Model-space vector -> camera space (CSS rotateX(rx) rotateY(ry), y flipped), unscaled. */
+  #rotate(v) {
+    const rx = rad(this.rx);
+    const ry = rad(this.ry);
+    const x = v[0];
+    const y = -v[1]; // model y up -> CSS y down
+    const z = v[2];
+    const x1 = Math.cos(ry) * x + Math.sin(ry) * z;
+    const z1 = -Math.sin(ry) * x + Math.cos(ry) * z;
+    return [x1, Math.cos(rx) * y - Math.sin(rx) * z1, Math.sin(rx) * y + Math.cos(rx) * z1];
+  }
+
+  /** Camera-space point (already scaled) -> screen pixels, with the same perspective CSS applies. */
+  #toScreen(c, box = this.viewport.getBoundingClientRect()) {
+    const k = PERSPECTIVE / (PERSPECTIVE - c[2]);
+    return [box.left + box.width / 2 + c[0] * k, box.top + box.height / 2 + c[1] * k];
+  }
+
+  /**
+   * Unit screen-space direction (x right, y down) of a model-space direction under the
+   * current camera, ignoring perspective. [0,0] if it points straight at the viewer.
+   */
+  screenDir(v) {
+    const [x, y] = this.#rotate(v);
+    const len = Math.hypot(x, y);
+    return len < 1e-6 ? [0, 0] : [x / len, y / len];
+  }
+
+  // --- picking -------------------------------------------------------------
+  // Browsers hit-test 3D-transformed DOM by paint order, not depth, so hidden inner
+  // faces can steal clicks. Instead we project every sticker ourselves and pick the
+  // nearest front-facing one under the cursor.
+
+  /**
+   * The sticker under a screen point, or null.
+   * @returns {{id:number, face:string, pos:number[], normal:number[]} | null}
+   *   id/face identify the DOM element; pos is the cubie's grid position and
+   *   normal the sticker's outward direction, both in model space.
+   */
+  pickSticker(clientX, clientY) {
+    const scale = this.baseScale * this.zoom;
+    const box = this.viewport.getBoundingClientRect(); // read once: it is the same for every sticker
+    let best = null;
+    for (const cubie of this.visual.cubies) {
+      const pos = this.visual.position(cubie);
+      for (const sticker of cubie.stickers) {
+        const n = mulVec(cubie.m, sticker.normal);
+        const center = this.#rotate(pos.map((p, i) => (p + n[i] / 2) * S)).map((v) => v * scale);
+        const facing = this.#rotate(n);
+        // Front-facing = normal points toward the eye at (0, 0, PERSPECTIVE).
+        if (facing[0] * -center[0] + facing[1] * -center[1] + facing[2] * (PERSPECTIVE - center[2]) <= 0) continue;
+        if (best && center[2] <= best.depth) continue;
+
+        const [a, b] = [0, 1, 2].filter((i) => n[i] === 0);
+        const corners = [[1, 1], [1, -1], [-1, -1], [-1, 1]].map(([sa, sb]) => {
+          const q = pos.map((p, i) => (p + n[i] / 2) * S);
+          q[a] += (sa * S) / 2;
+          q[b] += (sb * S) / 2;
+          return this.#toScreen(this.#rotate(q).map((v) => v * scale), box);
+        });
+        if (insideConvex(corners, clientX, clientY)) {
+          best = { depth: center[2], id: cubie.id, face: sticker.color, pos, normal: n };
+        }
+      }
+    }
+    if (!best) return null;
+    const { id, face, pos, normal } = best;
+    return { id, face, pos, normal };
+  }
+
+  /** Screen position of a sticker's centre (for tests and debugging). */
+  stickerScreenCenter(id, face) {
+    const cubie = this.visual.cubies[id];
+    const pos = this.visual.position(cubie);
+    const n = mulVec(cubie.m, FACES[face].normal);
+    const scale = this.baseScale * this.zoom;
+    const [x, y] = this.#toScreen(this.#rotate(pos.map((p, i) => (p + n[i] / 2) * S)).map((v) => v * scale));
+    return { x, y };
+  }
+
+  /** Highlight a sticker (or clear with null) and show the grab cursor over it. */
+  setHover(hit) {
+    const el = hit ? this.faceEls.get(`${hit.id}${hit.face}`) : null;
+    if (el === this.hovered) return;
+    this.hovered?.classList.remove('hover');
+    el?.classList.add('hover');
+    this.hovered = el ?? null;
+    this.viewport.classList.toggle('over-sticker', Boolean(el));
+  }
+
+  // --- state ---------------------------------------------------------------
+
+  /** Cancel everything in flight, show a solved cube, and return the camera to its start view. */
+  reset() {
+    this.generation++;
+    this.active.clear();
+    this.drag = null;
+    this.chain = Promise.resolve();
+    this.visual.reset();
+    this.#renderAll();
+    this.#setStartCamera();
+    this.#applyCamera();
+    this.#changed();
+  }
+
+  /** Show the cube as it is after `moves` from solved, with no animation (a saved game coming back). */
+  showMoves(moves) {
+    this.generation++;
+    this.active.clear();
+    this.drag = null;
+    this.chain = Promise.resolve();
+    this.visual.reset();
+    for (const m of moves) this.visual.move(m);
+    this.#renderAll();
+    this.#changed();
+  }
+
+  /** Animation speed: 1 is normal, 2 twice as fast. Clamped to SPEED_RANGE; the turn time follows. */
+  setSpeed(multiplier) {
+    const [lo, hi] = SPEED_RANGE;
+    this.speed = clamp(multiplier, lo, hi);
+    this.duration = BASE_DURATION / this.speed;
+    return this.speed;
+  }
+
+  /** Put the camera back to its start view. The cube itself is left as it is. */
+  resetView() {
+    this.#setStartCamera();
+    this.#applyCamera();
+  }
+
+  /** The camera's starting angles and zoom (Reset returns to these). */
+  #setStartCamera() {
+    this.rx = -28; // camera pitch, degrees (negative = looking down on the top)
+    this.ry = -38; // camera yaw, degrees (negative = right face turned toward us)
+    this.zoom = 1;
+  }
+
+  // --- animation -----------------------------------------------------------
+
+  /** Resolves true when the tween reaches its end, false if reset() cancelled it. */
+  #tween(from, to, duration, easing, update, gen) {
+    return new Promise((resolve) => {
+      let t0 = null;
+      const step = (now) => {
+        if (gen !== this.generation) return resolve(false);
+        // Start the clock on the first frame drawn, so the motion starts exactly when it is shown.
+        if (t0 === null) t0 = now;
+        const t = duration <= 0 ? 1 : clamp((now - t0) / duration, 0, 1);
+        update(from + (to - from) * easing(t));
+        if (t < 1) requestAnimationFrame(step);
+        else resolve(true);
+      };
+      requestAnimationFrame(step);
+    });
+  }
+
+  /**
+   * Animate one move in standard notation ("R", "U'", "F2", ...). Calls are queued, so
+   * several can be issued back to back. Resolves true when this move has finished, or
+   * false if reset() cancelled it.
+   */
+  animateMove(token, { duration = this.duration, onStart } = {}) {
+    const gen = this.generation;
+    const op = {};
+    this.active.add(op);
+    this.#changed();
+
+    const run = async () => {
+      if (gen !== this.generation) return false;
+      const group = parseMove(token);
+      const { axis, turns } = group[0];
+      const ids = this.#layerIds(axis, group.map((g) => g.index));
+      const dur = duration * (Math.abs(turns) === 2 ? 1.4 : 1);
+      onStart?.(dur); // the moment this turn really starts moving (after any queued turn)
+      const bases = this.#bases(ids);
+      const finished = await this.#tween(0, turns * 90, dur, ease.inOut, (deg) => this.#renderLayer(ids, axis, deg, bases), gen);
+      if (!finished || gen !== this.generation) return false;
+      this.visual.move(token);
+      this.#renderIds(ids);
+      return true;
+    };
+
+    const done = this.chain.then(run);
+    this.chain = done.catch(() => {});
+    return done.finally(() => {
+      this.active.delete(op);
+      this.#changed();
+    });
+  }
+
+  // --- interactive layer drag ---------------------------------------------
+
+  /** Grab the layer at `index` on `axis`; follow with setLayerAngle(), finish with endLayerDrag(). */
+  beginLayerDrag(axis, index) {
+    const op = {};
+    this.active.add(op);
+    const ids = this.#layerIds(axis, [index]);
+    this.drag = { axis, index, ids, bases: this.#bases(ids), angle: 0, op };
+    this.#changed();
+  }
+
+  /** Show the grabbed layer turned by `deg` degrees about +axis (model right-hand rule). */
+  setLayerAngle(deg) {
+    const d = this.drag;
+    if (!d) return;
+    d.angle = deg;
+    this.#queueFrame('drag', () => {
+      // Draw whatever angle is current at frame time; a snap in progress draws itself too.
+      const cur = this.drag;
+      if (cur && !cur.snapping) this.#renderLayer(cur.ids, cur.axis, cur.angle, cur.bases);
+    });
+  }
+
+  /**
+   * Release the layer: snap to `quarters` quarter turns about +axis (0 = spring back).
+   * Resolves true once the snap has finished and the move is part of the cube's state,
+   * false if reset() interrupted it.
+   */
+  async endLayerDrag(quarters, { onStart } = {}) {
+    const d = this.drag;
+    if (!d) return false;
+    const gen = this.generation;
+    d.snapping = true; // the snap tween draws this layer; queued drag draws must stand aside
+    onStart?.(this.duration); // the snap is about to move: sound and timing start here
+    const finished = await this.#tween(
+      d.angle,
+      quarters * 90,
+      this.duration,
+      ease.out,
+      (deg) => {
+        d.angle = deg;
+        this.#renderLayer(d.ids, d.axis, deg, d.bases);
+      },
+      gen,
+    );
+    if (!finished || gen !== this.generation) return false;
+    if (quarters !== 0) this.visual.rotateLayer(d.axis, d.index, quarters);
+    this.#renderIds(d.ids);
+    this.active.delete(d.op);
+    if (this.drag === d) this.drag = null;
+    this.#changed();
+    return true;
+  }
+}
+
+// ---- src/sound.js ----
+// Sound effects, synthesised with the Web Audio API so the game still needs no audio files.
+//   whoosh(delay)  one short swoosh when a layer turn completes, `delay` seconds from now
+//   solved()       a rising chime
+// Browsers only allow audio after a user gesture, so the AudioContext is created on the first
+// press anywhere on the page (see unlock()).
+
+// The audio context is kept for the whole visit and only resumed. Replacing it is a last resort (a context stuck in
+// 'interrupted', or one whose clock is frozen), and is limited, because some browsers (iOS) keep closed contexts
+// counted and then give no sound at all until the browser is restarted.
+const MAX_REPLACEMENTS = 3;
+const BOOST = 1.5; // 100% in the settings is 1.5x the raw synth level, since unity felt quiet; the limiter catches peaks
+
+class Sound {
+  constructor() {
+    this.volume = 1; // master level, 0..1, set from the settings
+    this.ctx = null;
+    this.out = null; // master gain every sound passes through
+    this.noise = null; // cached noise buffer for the whoosh
+    this.needsReplace = false; // the context did not come back: the next press builds a fresh one
+    this.replacements = 0; // how many times it was replaced during this visit
+    this.mark = null; // the audio clock against the real clock at the last press, to notice a frozen context
+  }
+
+  /** Master volume: 0 (silent), 1 (normal), up to 2 (double). Takes effect at once, including on sounds already playing. */
+  setVolume(level) {
+    this.volume = Math.min(2, Math.max(0, level));
+    if (this.out) this.out.gain.value = this.volume * BOOST;
+  }
+
+  /**
+   * Create or resume the audio context. Call from a user gesture (browsers only start audio inside one).
+   * A context is replaced only if it is stuck: 'interrupted' (iOS after an app switch), closed, frozen, or
+   * still not running a moment after the press that tried to resume it.
+   */
+  unlock() {
+    const ctx0 = this.ctx;
+    // A clock that stood still while real time passed means the system froze the context, sometimes without any event.
+    if (ctx0 && (this.#frozen() || ctx0.state === 'interrupted' || ctx0.state === 'closed')) this.needsReplace = true;
+    if (this.needsReplace && this.replacements < MAX_REPLACEMENTS) {
+      this.needsReplace = false;
+      this.replacements++;
+      this.ctx = null;
+      this.out = null;
+      ctx0?.close().catch(() => {});
+    }
+    const ctx = this.#context();
+    if (!ctx) return;
+    this.#prime(ctx);
+    this.mark = { audio: ctx.currentTime, real: performance.now() };
+    // Resuming can take a moment; if the context still is not running after that, the next press replaces it.
+    if (ctx.state !== 'running') {
+      setTimeout(() => { if (this.ctx === ctx && ctx.state !== 'running' && !document.hidden) this.needsReplace = true; }, 700);
+    }
+  }
+
+  #frozen() {
+    if (!this.ctx || !this.mark) return false;
+    const real = (performance.now() - this.mark.real) / 1000;
+    const audio = this.ctx.currentTime - this.mark.audio;
+    return real > 3 && audio < real * 0.5;
+  }
+
+  /** A silent one-sample sound, started inside the press: it makes iOS really start the audio output. */
+  #prime(ctx) {
+    try {
+      const src = ctx.createBufferSource();
+      src.buffer = ctx.createBuffer(1, 1, 22050);
+      src.connect(ctx.destination);
+      src.start(0);
+    } catch { /* nothing to prime */ }
+  }
+
+  /**
+   * The page went to the background (or lost focus): hand the audio device back by suspending the context.
+   * On iOS another tab, such as the other game, cannot get sound while this one still holds it.
+   */
+  sleep() {
+    this.mark = null; // a suspended clock is expected, not a freeze
+    this.ctx?.suspend().catch(() => {});
+  }
+
+  /** The page came back: try to resume at once (allowed on desktop). On iOS the next press does it. */
+  wake() {
+    if (this.ctx) this.#context();
+  }
+
+  /** What the audio context is doing, for the line in Settings: 'off' before the first press. */
+  get status() {
+    return this.ctx ? this.ctx.state : 'off';
+  }
+
+  /**
+   * One whoosh that starts `delay` seconds from now and lasts `length` seconds: the length of the
+   * turn it accompanies, so the sound starts and stops with the motion. Quick turns give short
+   * clicks that don't pile up into a tail.
+   */
+  whoosh(delay = 0, length = 0.21) {
+    const ctx = this.#context();
+    if (!ctx) return;
+    const t = ctx.currentTime + delay;
+    const len = Math.min(0.25, Math.max(0.06, length));
+
+    // A short burst of noise, mid-low pitched, with a band-pass whose centre sweeps up quickly
+    // and a low-pass that softens the top end. Midway between the last two versions: plastic
+    // rather than dull, not shrill.
+    const src = ctx.createBufferSource();
+    src.buffer = this.#noiseBuffer(ctx);
+    const band = ctx.createBiquadFilter();
+    band.type = 'bandpass';
+    band.Q.value = 1.0;
+    band.frequency.setValueAtTime(380 + Math.random() * 80, t);
+    band.frequency.exponentialRampToValueAtTime(880 + Math.random() * 120, t + len * 0.85);
+    const tone = ctx.createBiquadFilter();
+    tone.type = 'lowpass';
+    tone.frequency.value = 2500;
+    const gain = ctx.createGain();
+    gain.gain.setValueAtTime(0.0001, t);
+    // Peak 0.8: the band-pass removes most of the noise's energy, so the level sits well below the peak.
+    gain.gain.exponentialRampToValueAtTime(0.8, t + len * 0.2);
+    gain.gain.exponentialRampToValueAtTime(0.0001, t + len * 0.9);
+    src.connect(band).connect(tone).connect(gain).connect(this.out);
+    src.start(t);
+    src.stop(t + len);
+  }
+
+  solved() {
+    const ctx = this.#context();
+    if (!ctx) return;
+    const t = ctx.currentTime;
+    [523.25, 659.25, 783.99, 1046.5].forEach((freq, i) => {
+      const start = t + i * 0.09;
+      const osc = ctx.createOscillator();
+      osc.type = 'sine';
+      osc.frequency.value = freq;
+      const env = ctx.createGain();
+      env.gain.setValueAtTime(0.0001, start);
+      env.gain.exponentialRampToValueAtTime(0.3, start + 0.02);
+      env.gain.exponentialRampToValueAtTime(0.0001, start + 0.45);
+      osc.connect(env).connect(this.out);
+      osc.start(start);
+      osc.stop(start + 0.5);
+    });
+  }
+
+  #context() {
+    if (!this.ctx) {
+      const AudioCtx = window.AudioContext || window.webkitAudioContext;
+      if (!AudioCtx) return null; // no Web Audio support: stay silent
+      // 'interactive' asks the browser for the smallest output buffer, so the sound lands
+      // closer to when the motion shows the move completing.
+      this.ctx = new AudioCtx({ latencyHint: 'interactive' });
+      // Master gain (the volume setting) -> a gentle limiter -> speakers. Above 100% the limiter only
+      // catches the loudest peaks, so a boosted whoosh gets louder without turning harsh.
+      this.out = this.ctx.createGain();
+      this.out.gain.value = this.volume * BOOST;
+      const limiter = this.ctx.createDynamicsCompressor();
+      limiter.threshold.value = -1;
+      limiter.knee.value = 0;
+      limiter.ratio.value = 20;
+      limiter.attack.value = 0.003;
+      limiter.release.value = 0.1;
+      this.out.connect(limiter).connect(this.ctx.destination);
+    }
+    // Anything other than 'running' needs a resume: 'suspended' is what a browser sets when the
+    // page is backgrounded, and iOS Safari uses 'interrupted' for the same thing after a call or
+    // an app switch. Resuming is only allowed inside a user gesture on some browsers, so this is
+    // also called from the next press (see unlock()).
+    if (this.ctx.state !== 'running') this.ctx.resume().catch(() => {});
+    return this.ctx;
+  }
+
+  #noiseBuffer(ctx) {
+    if (!this.noise || this.noise.sampleRate !== ctx.sampleRate) {
+      const len = Math.floor(ctx.sampleRate * 0.2); // long enough for the whoosh tail
+      const buf = ctx.createBuffer(1, len, ctx.sampleRate);
+      const data = buf.getChannelData(0);
+      for (let i = 0; i < len; i++) data[i] = Math.random() * 2 - 1;
+      this.noise = buf;
+    }
+    return this.noise;
+  }
+}
+
+// ---- src/main.js ----
+
+const viewport = document.getElementById('viewport');
+const game = new Game();
+const view = new CubeView(viewport);
+new Hud(game);
+
+// Sound: one whoosh when a layer turn completes; a solve plays the chime.
+const sound = new Sound();
+const whoosh = (ms) => sound.whoosh(0, ms / 1000); // one turn's sound lasts as long as the turn (ms)
+game.on((type) => {
+  if (type === 'solved') sound.solved();
+});
+// Browsers need a user gesture before audio can start; the first press anywhere unlocks it. iOS only
+// counts a touch end or a click as a press, so those unlock too. Leaving the page suspends the audio
+// and coming back resumes it with the next press.
+for (const type of ['pointerdown', 'touchend', 'click']) {
+  document.addEventListener(type, () => sound.unlock(), { capture: true });
+}
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) sound.sleep();
+  else sound.wake();
+});
+window.addEventListener('pageshow', () => sound.wake());
+// Some browsers (iOS) switch tabs with only a blur and focus, and no visibility change.
+window.addEventListener('blur', () => sound.sleep());
+window.addEventListener('focus', () => sound.wake());
+const controls = new MouseControls(viewport, view, {
+  onTurn: (move, snapped) => {
+    // The move counts (counter, clock, solve) when the layer has snapped into place. The sound
+    // starts with the snap itself (onSnapStart below). A reset in between cancels it.
+    snapped.then((finished) => {
+      if (!finished) return;
+      game.perform(move);
+    });
+  },
+  onSnapStart: whoosh,
+});
+
+// --- Settings ----------------------------------------------------------------
+// Volume, animation speed and the Resolve method. Kept in localStorage between visits.
+
+const SETTINGS_KEY = 'rubic-settings';
+const SOLVERS = { kociemba: solveKociemba, beginner: solveBeginner };
+// What each solver is called to the player (the saved key 'beginner' stays as it is, so old settings still load)
+const SOLVER_NAMES = { kociemba: 'Kociemba', beginner: '3 Layers' };
+// Each material is a set of CSS rules keyed by data-material on #viewport (see style.css).
+const MATERIALS = ['plastic', 'glass', 'metal'];
+
+const DEFAULT_SETTINGS = { volume: 100, speed: 100, method: 'kociemba', material: 'plastic', theme: 'auto' };
+
+function loadSettings() {
+  let saved = {};
+  try {
+    saved = JSON.parse(localStorage.getItem(SETTINGS_KEY)) ?? {};
+  } catch {
+    /* unreadable or blocked storage: use the defaults */
+  }
+  const number = (v, lo, hi, fallback) => (Number.isFinite(v) ? Math.min(hi, Math.max(lo, v)) : fallback);
+  return {
+    // percent; 100 is the normal level. The slider moves in steps of 50, so an older odd value snaps to the nearest step.
+    volume: Math.round(number(saved.volume, 0, 200, 100) / 50) * 50,
+    speed: Math.max(50, Math.round(number(saved.speed, 50, 250, 100) / 50) * 50), // percent of normal speed
+    method: saved.method in SOLVERS ? saved.method : 'kociemba',
+    material: MATERIALS.includes(saved.material) ? saved.material : 'plastic',
+    theme: saved.theme === 'light' || saved.theme === 'dark' ? saved.theme : 'auto', // 'auto' follows the system
+  };
+}
+
+// The theme the page shows: the player's Light or Dark choice, or with Auto the system's setting
+const darkQuery = matchMedia('(prefers-color-scheme: dark)');
+function effectiveTheme() {
+  if (settings.theme !== 'auto') return settings.theme;
+  return darkQuery.matches ? 'dark' : 'light';
+}
+function applyTheme() {
+  document.documentElement.dataset.theme = effectiveTheme();
+}
+
+function saveSettings() {
+  try {
+    localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings));
+  } catch {
+    /* storage blocked: the choices last for this page only */
+  }
+}
+
+const settings = loadSettings();
+sound.setVolume(settings.volume / 100);
+view.setSpeed(settings.speed / 100);
+viewport.dataset.material = settings.material;
+applyTheme();
+// With Auto, follow the system setting if it changes while the page is open
+darkQuery.addEventListener('change', () => {
+  if (settings.theme === 'auto') applyTheme();
+});
+
+const settingsBtn = document.getElementById('settings-btn');
+const settingsEl = document.getElementById('settings');
+const settingsClose = document.getElementById('settings-close');
+const volumeInput = document.getElementById('volume');
+const volumeValue = document.getElementById('volume-value');
+const speedInput = document.getElementById('speed');
+const speedValue = document.getElementById('speed-value');
+const methodInputs = [...document.querySelectorAll('input[name="method"]')];
+const materialInputs = [...document.querySelectorAll('input[name="material"]')];
+const themeInputs = [...document.querySelectorAll('input[name="theme"]')];
+let settingsOpen = false;
+
+function showSettings() {
+  volumeInput.value = settings.volume;
+  volumeValue.textContent = `${settings.volume}%`;
+  document.getElementById('sound-state').textContent = `Audio: ${sound.status}`; // a way to see whether the browser is holding the sound
+  speedInput.value = settings.speed;
+  speedValue.textContent = `${settings.speed}%`;
+  for (const input of methodInputs) input.checked = input.value === settings.method;
+  for (const input of materialInputs) input.checked = input.value === settings.material;
+  for (const input of themeInputs) input.checked = input.value === settings.theme;
+}
+
+function openSettings() {
+  controls.cancel(); // a drag in progress must not turn into a move under the popup
+  settingsOpen = true;
+  showSettings();
+  syncLock();
+  settingsClose.focus();
+}
+
+function closeSettings() {
+  settingsOpen = false;
+  syncLock();
+  settingsBtn.focus();
+}
+
+volumeInput.addEventListener('input', () => {
+  settings.volume = Number(volumeInput.value);
+  sound.setVolume(settings.volume / 100);
+  saveSettings();
+  showSettings();
+});
+speedInput.addEventListener('input', () => {
+  settings.speed = Number(speedInput.value);
+  view.setSpeed(settings.speed / 100); // a move already turning keeps its speed; the next one uses this
+  saveSettings();
+  showSettings();
+});
+for (const input of themeInputs) {
+  input.addEventListener('change', () => {
+    if (!input.checked) return;
+    settings.theme = input.value;
+    applyTheme();
+    saveSettings();
+  });
+}
+for (const input of materialInputs) {
+  input.addEventListener('change', () => {
+    if (!input.checked) return;
+    settings.material = input.value;
+    viewport.dataset.material = settings.material;
+    saveSettings();
+  });
+}
+for (const input of methodInputs) {
+  input.addEventListener('change', () => {
+    if (input.checked) {
+      settings.method = input.value;
+      saveSettings();
+    }
+  });
+}
+// Reset to defaults: only the settings go back; the game in progress is left alone, so there is nothing to confirm.
+document.getElementById('reset-data').addEventListener('click', () => {
+  Object.assign(settings, DEFAULT_SETTINGS);
+  sound.setVolume(settings.volume / 100);
+  view.setSpeed(settings.speed / 100);
+  viewport.dataset.material = settings.material;
+  applyTheme();
+  saveSettings();
+  showSettings();
+});
+settingsBtn.addEventListener('click', openSettings);
+settingsClose.addEventListener('click', closeSettings);
+// A tap on the dimmed area outside a popup does nothing: a popup closes only through its own buttons (or Escape).
+
+// --- Buttons -----------------------------------------------------------------
+
+const scrambleBtn = document.getElementById('scramble');
+const undoBtn = document.getElementById('undo');
+const redoBtn = document.getElementById('redo');
+const newGameBtn = document.getElementById('new-game');
+const resolveBtn = document.getElementById('resolve');
+
+let session = 0; // bumped by Reset and by each new scramble or resolve, so an older one stops
+
+// A game is in progress once the player has made a move, and until it is finished (solved by the
+// player or resolved by the solver). A fresh scramble with no moves yet costs nothing to replace, so it
+// doesn't count. Scramble and New Game throw the game away, so they ask first.
+const gameInProgress = () => !game.finished && game.history.length > 0;
+
+// Locking. While a confirm prompt or the settings popup is open, or the game is paused, the cube
+// and the HUD are inert, so nothing behind the overlay can be clicked or focused. syncLock() sets
+// every overlay and lock from the current state, so the screens can't disagree with each other.
+const confirmEl = document.getElementById('confirm');
+const confirmText = document.getElementById('confirm-text');
+const confirmYesBtn = document.getElementById('confirm-yes');
+const confirmNoBtn = document.getElementById('confirm-no');
+const pausedEl = document.getElementById('paused');
+const resumeBtn = document.getElementById('resume');
+const pauseBtn = document.getElementById('pause');
+const freePlayEl = document.getElementById('freeplay');
+const lockable = [viewport, document.querySelector('.hud'), document.querySelector('.hint')];
+const actionButtons = [newGameBtn, scrambleBtn, undoBtn, redoBtn, pauseBtn, resolveBtn, document.getElementById('view-reset'), settingsBtn];
+let onConfirmYes = null; // the action waiting for Yes, or null when no prompt is open
+
+function syncLock() {
+  const prompting = onConfirmYes !== null;
+  for (const el of lockable) el.inert = prompting || settingsOpen || game.paused;
+  confirmEl.hidden = !prompting;
+  settingsEl.hidden = !settingsOpen;
+  // A prompt covers the pause screen; the pause screen returns once the prompt is answered.
+  pausedEl.hidden = !game.paused || prompting;
+  // Until the cube is scrambled the game is free play: say why the clock stays at zero, from the start.
+  freePlayEl.hidden = !(game.status === 'idle' && !game.armed);
+  // While a scramble or solve is turning the cube, every button is off; the cube itself still orbits.
+  // Buttons stay enabled otherwise, like Pause: a click that has nothing to do is a no-op.
+  syncButtons();
+}
+
+// While a turn is running the buttons are switched off, but they keep their normal look (see style.css), so
+// turning several layers in a row does not flash them.
+function syncButtons() {
+  for (const btn of actionButtons) btn.disabled = view.busy;
+}
+
+function ask(message, onYes) {
+  controls.cancel(); // a drag in progress must not turn into a move under the prompt
+  confirmText.textContent = message;
+  onConfirmYes = onYes;
+  syncLock();
+  confirmNoBtn.focus();
+}
+
+function answer(yes) {
+  const action = onConfirmYes;
+  onConfirmYes = null;
+  syncLock();
+  if (yes && action) action();
+}
+
+confirmYesBtn.addEventListener('click', () => answer(true));
+confirmNoBtn.addEventListener('click', () => answer(false));
+document.addEventListener('keydown', (e) => {
+  if (e.key !== 'Escape') return;
+  if (onConfirmYes) answer(false);
+  else if (settingsOpen) closeSettings();
+});
+
+// Pause: by the button, or automatically when the player leaves the page (another tab or
+// another app). Coming back does not resume by itself; the player presses Resume.
+pauseBtn.addEventListener('click', () => game.pause());
+resumeBtn.addEventListener('click', () => game.resume());
+// Leaving the page first closes any popup (a prompt or Settings), so coming back shows only the Paused screen
+// (or the plain game), never a stale popup above it.
+function leavePage() {
+  if (onConfirmYes !== null || settingsOpen) {
+    onConfirmYes = null;
+    settingsOpen = false;
+    syncLock();
+  }
+  game.pause();
+}
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) leavePage();
+});
+window.addEventListener('blur', leavePage);
+
+// Keep the locks in step with the game, and drop any drag when the game pauses.
+game.on((type) => {
+  if (type === 'pause') {
+    controls.cancel();
+    settingsOpen = false; // the pause screen takes over from the settings popup
+  }
+  syncLock();
+});
+view.onChange = syncLock; // a move or drag starting or ending also changes what the buttons allow
+syncLock();
+
+// --- Scramble, undo, reset ---------------------------------------------------
+
+function scrambleClicked() {
+  if (view.busy) return;
+  if (gameInProgress()) ask('Scramble a new cube?', startScramble);
+  else startScramble();
+}
+
+async function startScramble() {
+  const mine = ++session;
+  for (const move of game.generateScramble(22)) {
+    if (mine !== session) return; // New Game was pressed
+    game.perform(move, { scramble: true });
+    await view.animateMove(move, {
+      duration: view.duration * 0.55,
+      onStart: whoosh, // the sound lasts as long as the turn
+    });
+  }
+}
+
+// Undo and redo replay a move with the same animation, and the counter changes only once the cube has
+// turned. Both are blocked while an animation runs (view.busy), so nothing else touches the history in between.
+function replay(move, commit) {
+  if (view.busy || !move || game.finished) return;
+  const mine = session;
+  view.animateMove(move, { onStart: whoosh }).then((finished) => {
+    if (finished && mine === session) commit();
+  });
+}
+
+function undo() {
+  const last = game.history.at(-1);
+  replay(last && invertMove(last), () => game.undo());
+}
+
+function redo() {
+  replay(game.nextRedo, () => game.redo());
+}
+
+function newGameClicked() {
+  if (gameInProgress()) ask('Start a new game?', doNewGame);
+  else doNewGame();
+}
+
+function doNewGame() {
+  session++;
+  controls.cancel(); // drop a half-finished drag so it can't record a move afterwards
+  view.reset();
+  game.reset();
+}
+
+// --- Resolve -----------------------------------------------------------------
+// The solver works out the whole solution from the current cube, then the cube turns through it
+// move by move. Those moves are not player moves: they don't count, and the clock has already stopped.
+
+function resolveClicked() {
+  if (view.busy || game.cube.isSolved()) return;
+  ask('Resolve the cube?', startResolve);
+}
+
+async function startResolve() {
+  if (view.busy || game.cube.isSolved()) return;
+  const solve = SOLVERS[settings.method];
+  let moves;
+  try {
+    moves = solve(game.cube.solverState());
+  } catch (err) {
+    console.error(`Resolve: the ${settings.method} solver failed`, err);
+    return; // nothing has moved yet, so the game simply carries on
+  }
+
+  // Check the solution on a copy before the cube moves, so a faulty solver can't leave it half-turned.
+  const check = game.cube.clone();
+  for (const move of moves) check.move(move);
+  if (!check.isSolved()) {
+    console.error(`Resolve: the ${settings.method} solver returned a solution that does not solve the cube`);
+    return;
+  }
+
+  const mine = ++session;
+  game.beginResolve(SOLVER_NAMES[settings.method]); // the clock stops now
+  for (const move of moves) {
+    if (mine !== session) return; // Reset was pressed
+    // Same speed as a player's turn, so the solve reads like someone turning the cube by hand.
+    const finished = await view.animateMove(move, {
+      duration: view.duration,
+      onStart: whoosh,
+    });
+    if (!finished || mine !== session) return;
+    game.cube.move(move);
+  }
+  syncLock(); // the cube is solved now, so the button stays off
+}
+
+scrambleBtn.addEventListener('click', scrambleClicked);
+undoBtn.addEventListener('click', undo);
+redoBtn.addEventListener('click', redo);
+newGameBtn.addEventListener('click', newGameClicked);
+resolveBtn.addEventListener('click', resolveClicked);
+
+// Camera only: this changes how the cube is shown, never the game.
+document.getElementById('view-reset').addEventListener('click', () => view.resetView());
+
+// The first Kociemba solve builds its lookup tables (about a second and a half). Build them while
+// the page is idle, so the first Resolve click doesn't freeze the cube.
+const warmCube = new Cube();
+warmCube.move('R');
+const warmUp = () => solveKociemba(warmCube.stateString());
+if ('requestIdleCallback' in window) requestIdleCallback(warmUp);
+else setTimeout(warmUp, 1000);
+
+// --- Saved game ----------------------------------------------------------------
+// The game in progress is kept in localStorage, so a reload (or the browser dropping the tab while the
+// player is away) does not lose it. It comes back running, not paused, like a page that was never left.
+const SAVE_KEY = 'rubic-game';
+
+function saveGame() {
+  try {
+    const snap = game.snapshot();
+    if (snap) localStorage.setItem(SAVE_KEY, JSON.stringify(snap));
+    else localStorage.removeItem(SAVE_KEY);
+  } catch { /* storage full or blocked: the game just isn't kept */ }
+}
+
+function loadGame() {
+  try {
+    const snap = JSON.parse(localStorage.getItem(SAVE_KEY) ?? 'null');
+    if (snap && game.restore(snap)) view.showMoves(game.log);
+  } catch { /* unreadable save: start fresh */ }
+}
+
+loadGame();
+game.on((type) => { if (type !== 'restore') saveGame(); });
+// The clock only moves between events, so save its reading when the page goes away too.
+document.addEventListener('visibilitychange', () => { if (document.hidden) saveGame(); });
+window.addEventListener('pagehide', saveGame);
+
+// Handy for poking around in the browser console.
+window.rubic = { game, view, controls, settings };
+</script>
+</body>
+</html>
